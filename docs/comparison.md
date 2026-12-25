@@ -194,55 +194,56 @@ than the ranges is not a difference.
 ## Raspberry Pi 1, USB 2
 
 <!-- cmppi:begin -->
-The same ALFA AWUS1900 and the same access point on a Raspberry Pi 1 (one ARMv6 core at 700 MHz, USB 2, kernel 6.1), measured on 2026-12-24 with this fork at v1.2.2. Where the Pi's CPU is the limit (the CPU rows), a higher MB/s is also less CPU work per byte. The charts of this fork's download per landing are in the [README](../README.md#how-it-compares) and [benchmarks.md](benchmarks.md); this section is the cross-driver table. The download server is wired.
+The same ALFA AWUS1900 and the same access point on a Raspberry Pi 1 (one ARMv6 core at 700 MHz, USB 2, kernel 6.1), measured from 2026-12-24 to 2026-12-25 with this fork at 2f45a4b. Where the Pi's CPU is the limit (the CPU rows), a higher MB/s is also less CPU work per byte. The charts of this fork's download per landing are in the [README](../README.md#how-it-compares) and [benchmarks.md](benchmarks.md); this section is the cross-driver table. The download server is wired.
 
 | Arm | Driver | Version measured |
 |:---|:---|:---|
-| This fork | this repository, v1.2.2 | `v1.2.2` |
+| This fork | this repository, 2f45a4b | `2f45a4b` |
 | Baseline | morrownr/8814au, the commit this fork branched from | `1840d7b` |
 | rtw88 | lwfinger/rtw88, the out-of-tree mac80211 driver (rtw88_8814au) | `f1dd7c3a5b87` |
 | aircrack-ng | aircrack-ng/rtl8812au, branch v5.6.4.2 | not run, see below |
 
 3 rounds with a reboot before every driver, the driver order a Latin square (every driver once in every position). Each cell is the median of the rounds, with the lowest and highest round in brackets where measured. Access point: 802.11ac router, 5 GHz channel 44, 80 MHz.
 
-| Metric | This fork (v1.2.2) | Baseline | rtw88 |
+| Metric | This fork (2f45a4b) | Baseline | rtw88 |
 |:---|:---|:---|:---|
 | **Throughput** | | | |
-| Station download, 40 s over HTTP, MB/s | 26.42 (26.41-26.55) | 16.90 (14.66-17.07) | 13.13 (12.78-13.54) |
-| CPU busy during that download, % | 99.8 (99.3-99.9) | 96.2 (84.4-98.9) | 95.7 (92.7-96.5) |
+| Station download, 40 s over HTTP, MB/s | 25.95 (25.77-26.02) | 17.51 (17.35-17.86) | 14.01 (13.90-14.15) |
+| CPU busy during that download, % | 99.7 (99.7-99.8) | 99.7 (99.6-99.7) | 97.2 (97.2-97.3) |
 | 150 MB downloads that failed their sha256 check | 0 of 3 | 0 of 3 | 0 of 3 |
-| Upload, MB/s | 12.11 (11.82-12.15) | 9.01 (8.28-9.44) | 9.96 (9.75-10.02) |
-| CPU busy during the upload, % | 99.9 (99.8-99.9) | 99.5 (80.7-99.9) | 99.7 (99.6-99.8) |
+| Upload, MB/s | 12.04 (12.00-12.05) | 9.46 (8.75-9.85) | 9.88 (9.77-10.06) |
+| CPU busy during the upload, % | 99.9 | 100.0 (99.9-100.0) | 99.8 (99.7-99.9) |
 | **Latency** | | | |
-| Ping RTT idle, p50, ms | 3.26 (3.17-6.49) | 4.17 (4.16-5.23) | 3.20 (3.18-3.22) |
-| Ping RTT idle, p99, ms | 22.30 (17.90-64.20) | 20.00 (18.20-96.90) | 7.36 (5.58-10.40) |
-| Ping RTT during a download, p50, ms | 12.20 (9.55-13.10) | 6.98 (6.36-32.60) | 5.14 (4.71-8.53) |
-| Ping RTT during a download, p99, ms | 169.00 (115.00-226.00) | 83.00 (58.50-182.00) | 55.10 (33.00-58.60) |
-| Association time, s | 5.8 (5.7-5.8) | 5.7 (5.6-5.7) | 9.3 |
+| Ping RTT idle, p50, ms | 3.16 (3.16-3.17) | 4.17 (4.16-4.33) | 3.58 (3.18-3.72) |
+| Ping RTT idle, p99, ms | 14.70 (12.10-17.20) | 15.60 (14.20-19.50) | 5.79 (4.77-10.60) |
+| Ping RTT during a download, p50, ms | 8.02 (7.76-8.75) | 8.10 (6.89-8.23) | 4.63 (4.52-4.94) |
+| Ping RTT during a download, p99, ms | 33.40 (25.10-41.10) | 52.40 (43.90-69.50) | 34.00 (33.80-36.40) |
+| Association time, s | 5.7 | 5.7 (5.6-5.7) | 9.2 (9.2-9.3) |
 | **Resource use and stability** | | | |
 | Scans that failed | 0 of 15 | 0 of 15 | 0 of 15 |
-| CPU busy, associated and idle, % | 1.5 (0.6-1.8) | 1.6 (1.6-2.1) | 1.1 (0.6-1.4) |
+| CPU busy, associated and idle, % | 0.7 (0.7-2.1) | 2.0 (1.8-2.6) | 1.2 (0.3-1.9) |
 | Kernel warnings per test, lines | 0 | 2 | 0 |
 
 Where this fork is behind, in these runs (a difference counts when the lowest-highest ranges of at least 3 rounds do not overlap):
 
-- Ping RTT idle, p99: 22.30 ms against 7.36 (rtw88, 3.0 times higher).
-- Ping RTT during a download, p50: 12.20 ms against 5.14 (rtw88, 2.4 times higher).
-- Ping RTT during a download, p99: 169.00 ms against 55.10 (rtw88, 3.1 times higher).
+- Ping RTT idle, p99: 14.70 ms against 5.79 (rtw88, 2.5 times higher).
+- Ping RTT during a download, p50: 8.02 ms against 4.63 (rtw88, +73%).
 
 Where it is ahead:
 
-- Station download, 40 s over HTTP: 26.42 MB/s against 16.90 (Baseline, +56%) and 13.13 (rtw88, 2.0 times higher).
-- Upload: 12.11 MB/s against 9.01 (Baseline, +34%) and 9.96 (rtw88, +22%).
-- Association time: 5.8 s against 9.3 (rtw88, -38%).
+- Station download, 40 s over HTTP: 25.95 MB/s against 17.51 (Baseline, +48%) and 14.01 (rtw88, +85%).
+- Upload: 12.04 MB/s against 9.46 (Baseline, +27%) and 9.88 (rtw88, +22%).
+- Ping RTT idle, p50: 3.16 ms against 4.17 (Baseline, -24%) and 3.58 (rtw88, -12%).
+- Ping RTT during a download, p99: 33.40 ms against 52.40 (Baseline, -36%).
+- Association time: 5.7 s against 9.2 (rtw88, -38%).
 - Kernel warnings per test: 0 lines against 2 (Baseline).
 
-Level within the rounds' spread: Ping RTT idle, p50 (Baseline, rtw88); Ping RTT idle, p99 (Baseline); Ping RTT during a download, p50 (Baseline); Ping RTT during a download, p99 (Baseline); Association time (Baseline); CPU busy, associated and idle (Baseline, rtw88); Kernel warnings per test (rtw88).
+Level within the rounds' spread: Ping RTT idle, p99 (Baseline); Ping RTT during a download, p50 (Baseline); Ping RTT during a download, p99 (rtw88); Association time (Baseline); CPU busy, associated and idle (Baseline, rtw88); Kernel warnings per test (rtw88).
 
 - aircrack-ng v5.6.4.2 was not run again: it hung the Pi in 2 of 2 runs on 2026-12-13 (a hardware watchdog reset, inferred from the log stopping with no shutdown lines). The same build completed once on 2026-12-04 with an earlier revision of the test scripts; that run is not pooled. No cause is claimed.
 - This fork and the baseline ran with the test rig's load option `rtw_adaptivity_en=0` (EDCCA, the energy-detect channel-busy check, off), which for the baseline is not exactly as it ships. rtw88 ran as it ships, with EDCCA on (adaptivity mode 1, ETSI rules), which may cost it throughput. Power save was off for all. Receive checksum offload and USB buffers are as each driver ships them: the offload is on for this fork, off for the baseline and rtw88.
 - MB/s is 10^6 bytes per second.
-- The ping round trip during a download was checked again the same day, in a shorter case: v1.2.1 and v1.2.2 interleaved in one session, with v1.2.2 lower at p99 in every pair, so v1.2.2 does not raise that round trip over v1.2.1. That shorter check did not reproduce the higher round trips of the comparison rounds, whose cause is not known, and this fork was already above the other two drivers on that row at v1.2.1 (row "v1.2.2 against v1.2.1: ping round trip beside a download" in [All measured changes](benchmarks.md#measured-changes)).
+- Against the v1.2.2 rounds of 2026-12-24 on the same setup, every round of this run had a lower download for this fork and a higher one for morrownr/8814au and for rtw88; the cause of this fork's lower download is not known, and an interleaved check of v1.2.2 against this version is next. Every round of this run also had a lower ping round trip during a download, p99, for this fork than any round of v1.2.1 or v1.2.2. A shorter interleaved check of v1.2.1 against v1.2.2 had v1.2.2 lower at that p99 in every pair (row "v1.2.2 against v1.2.1: ping round trip beside a download" in [All measured changes](benchmarks.md#measured-changes)).
 
 <!-- cmppi:end -->
 
