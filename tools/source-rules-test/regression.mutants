@@ -6620,3 +6620,11 @@ perl s/return lps_built && leisure_ps && requested && station;/return lps_built 
 mutant regression 3486 (power-save.rules): power save is said to run in a module loaded with power save off
 file include/rtw_ps_state.h
 perl s/return lps_built && leisure_ps && requested && station;/return lps_built && requested && station;/
+
+mutant regression 3541 (resume-down.rules): a resume whose open failed leaves a down interface marked up
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!netif_running\(pnetdev\)\)\n\t\t\trtw_netdev_mark_closed\(padapter\);\n//
+
+mutant regression 3542 (resume-down.rules): a failed open at a resume marks a running interface closed
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!netif_running\(pnetdev\)\)\n(\t\t\trtw_netdev_mark_closed\(padapter\);\n\t\tret = -1;)/$1/

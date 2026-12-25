@@ -24,17 +24,28 @@ guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit
 guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_netif_caron_qstart\(padapter\);
 guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_resume_process_normal\(padapter\);
 order rtw_clr_surprise_removed\(padapter\); => if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{
-count 1 netif_running\(
+count 2 netif_running\(
 count 1 rtw_dev_netdev_runs\(
 
 rule an interface that is down at a resume that brings the chip up for another netdev is left closed: its marks, carrier and queue as its close left them
 in os_dep/linux/os_intfs.c rtw_resume_process_normal
 guard if \(netif_running\(pnetdev\)\) \{ => rtw_mi_netif_caron_qstart\(padapter\);
 count 1 ^rtw_mi_netif_caron_qstart\(padapter\);$
-order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(netif_running\(pnetdev\)\) \{ => rtw_netdev_mark_closed\(padapter\); => rtw_netif_carrier_off\(pnetdev\); => rtw_netif_stop_queue\(pnetdev\); => rtw_mi_buddy_netif_caron_qstart\(padapter\); => rtw_mi_resume_process_normal\(padapter\);
-count 1 ^rtw_netdev_mark_closed\(padapter\);$
+order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(!netif_running\(pnetdev\)\) => rtw_netdev_mark_closed\(padapter\); => if \(netif_running\(pnetdev\)\) \{ => rtw_netdev_mark_closed\(padapter\); => rtw_netif_carrier_off\(pnetdev\); => rtw_netif_stop_queue\(pnetdev\); => rtw_mi_buddy_netif_caron_qstart\(padapter\); => rtw_mi_resume_process_normal\(padapter\);
+count 2 ^rtw_netdev_mark_closed\(padapter\);$
 never net_closed =
 never netif_up =
+
+# The open marks the interface up at its entry, ahead of the bring-up, and
+# its error path takes the adapter's loaded flag, the carrier and the queue
+# back, not that mark. A resume whose open failed for an interface the kernel
+# has down would leave it marked up with no chip under it; the readers of the
+# mark (the monitor vif's open, the per-interface open of the power paths)
+# would act on an interface that is not there.
+rule a resume whose open failed leaves an interface the kernel has down marked closed, ahead of its leave
+in os_dep/linux/os_intfs.c rtw_resume_process_normal
+guard if \(!netif_running\(pnetdev\)\) => rtw_netdev_mark_closed\(padapter\);
+order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(!netif_running\(pnetdev\)\) => pdbgpriv->dbg_resume_error_cnt\+\+; => if \(netif_running\(pnetdev\)\) \{
 
 rule a close and the resume mark an interface closed by one function
 in os_dep/linux/os_intfs.c netdev_close

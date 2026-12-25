@@ -6247,6 +6247,14 @@ int rtw_resume_process_normal(_adapter *padapter)
 
 	RTW_INFO("bkeepfwalive(%x)\n", pwrpriv->bkeepfwalive);
 	if (pm_netdev_open(pnetdev, _TRUE) != 0) {
+		/*
+		 * The open marks the interface up before the bring-up that
+		 * failed, and its error path keeps that mark. On an interface
+		 * the kernel has down the marks go back to what its close
+		 * had left: the chip did not come up and nothing is open.
+		 */
+		if (!netif_running(pnetdev))
+			rtw_netdev_mark_closed(padapter);
 		ret = -1;
 		pdbgpriv->dbg_resume_error_cnt++;
 		goto exit;
