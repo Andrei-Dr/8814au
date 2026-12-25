@@ -20,6 +20,8 @@ def sample(name, schema):
         return s['enum'][0]
     if name == 'path':
         return '/var/tmp/capture.pcapng'  # a capture file path: the file itself is never reached (refusal first)
+    if name == 'frame':
+        return 'd000' + 'ee' * 30  # opaque hex text (iface.send_frame): the frame itself is never reached
     return {'boolean': False, 'integer': 2437 if name == 'freq' else s.get('minimum', 1), 'array': [],
             'string': '02:00:00:00:10:01' if name == 'mac' else 'x'}[s['type']]
 

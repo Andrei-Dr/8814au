@@ -9,6 +9,8 @@ from rtl8814au.manifest import load
 
 M = load()
 ENV = {'$ref': '#/components/schemas/Envelope'}
+# iface.send_frame's frame: opaque filler past its first two octets (a management subtype the modeled wiphy lists)
+SEND_FRAME = 'd000' + 'ee' * 30
 
 
 def envelopes():
@@ -78,6 +80,8 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('adapter.set_wiphy_params', {'adapter': 'phy0', 'retry_short': 48, 'retry_long': 48}, F.world()),
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
+            ('iface.send_frame', {'ifname': 'wlan0', 'frame': SEND_FRAME},
+             F.with_frame_types(F.world(iftype='station'))),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
@@ -110,6 +114,8 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('adapter.set_wiphy_params', {'adapter': 'phy0', 'retry_short': 48, 'retry_long': 48}, F.world()),
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0', 'freqs': [2412]}, F.world(iftype='station')),
+            ('iface.send_frame', {'ifname': 'wlan0', 'frame': SEND_FRAME},
+             F.with_frame_types(F.world(iftype='station'))),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
@@ -188,6 +194,8 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             ('adapter.wiphy_params', {'adapter': 'phy0'}, F.world()),
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
+            ('iface.send_frame', {'ifname': 'wlan0', 'frame': SEND_FRAME},
+             F.with_frame_types(F.world(iftype='station'))),
             ('events.watch', {'adapter': 'wlan0', 'duration_ms': 50}, F.world()),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),

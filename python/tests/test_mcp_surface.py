@@ -393,6 +393,7 @@ INTENTS = {
     'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
     'sta.disconnect': 'disconnect the station from its wifi network',
     'events.watch': 'watch the adapter for a few seconds and tell me when it disconnects, roams or switches channel',
+    'iface.send_frame': 'send one management frame through cfg80211 and tell me whether it was acknowledged',
 }
 
 

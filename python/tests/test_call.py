@@ -220,7 +220,7 @@ def test_preconditions_come_from_the_catalog():
     assert [n for n, p in have.items() if p] == ['monitor.sample', 'monitor.inject', 'monitor.capture',
                                                   'monitor.exchange',
                                                       'iface.set_monitor_flags',
-                                                  'iface.set_channel']
+                                                  'iface.set_channel', 'iface.send_frame']
     for n in ('monitor.sample', 'monitor.capture', 'monitor.exchange', 'iface.set_monitor_flags', 'iface.set_channel'):
         assert have[n][0] == {'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}
         assert {'code': 11, 'message': 'wrong_state'} in M.methods[n]['errors']

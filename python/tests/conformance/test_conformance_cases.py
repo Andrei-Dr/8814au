@@ -40,6 +40,14 @@ FAKE_GAPS = {
     ('reg.set', 'round_trip_and_back'):
         'the fake regulatory database has no 00, so a user hint of 00 never applies; the kernel puts the world '
         'domain back (net/wireless/reg.c, reg_query_database for 00 answers world_regdom)',
+    # the recorded wiphy dump predates the map's typing of NL80211_ATTR_TX_FRAME_TYPES (owed: mgmt_frame_types), so
+    # the fake's default dump lists none and the op refuses as unsupported; the kernel lists them for this driver
+    # (net/wireless/nl80211.c, nl80211_send_mgmt_stypes over rtw_cfg80211_default_mgmt_stypes).
+    # test_the_send_frame_cases_pass_where_the_wiphy_lists_its_frame_types runs them where it does
+    ('iface.send_frame', 'a_dry_run_names_the_frame_as_given'):
+        'the default dump lists no TX frame types; nl80211_send_mgmt_stypes puts them for this driver',
+    ('iface.send_frame', 'the_interface_in_monitor_mode_is_refused_naming_monitor_inject'):
+        'the default dump lists no TX frame types; nl80211_send_mgmt_stypes puts them for this driver',
 }
 
 
@@ -130,6 +138,15 @@ class Cases(unittest.TestCase):
         _, rows, _, _ = run_cases(mod, fake.synthetic_channels(build_world(base_mbm=fake.MODELED_BASE_MBM)))
         self.assertEqual([r['case'] for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
         self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
+
+    def test_the_send_frame_cases_pass_where_the_wiphy_lists_its_frame_types(self):
+        """In a world whose wiphy dump carries this driver's TX frame types (owed: mgmt_frame_types) every
+        iface.send_frame case passes, and none sent a frame or opened a frame transmit socket: each is a dry run."""
+        mod, = [m for m in runner.discover() if m.OP == 'iface.send_frame']
+        _, rows, _, t = run_cases(mod, fake.with_frame_types(build_world()))
+        self.assertEqual([(r['case'], r['detail']) for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
+        self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
+        self.assertEqual(([s for s in t.sent if s.get('cmd') == 'NL80211_CMD_FRAME'], t.frame_txs), ([], []))
 
     def test_the_readback_and_the_sdk_see_one_user(self):
         """The runner's Uid (fakefs, /proc/self/status) and the SDK's euid (the fake transport) are one fact of the
