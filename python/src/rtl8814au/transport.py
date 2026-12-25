@@ -72,6 +72,15 @@ class Transport(object):
         .close() leaves the group."""
         raise NotImplementedError
 
+    def frame_tx(self):
+        """A socket of the frame transmit op's own (_nl80211.FrameTx), joined to nl80211's mlme multicast group when
+        it opens, before anything is sent on it. .request(cmd, attrs, deadline) sends one command on it and answers
+        its replies (the kernel's error is a TransportError, no answer by the deadline one of ETIMEDOUT);
+        .status(cookie, ifindex, deadline) answers True (the FRAME_TX_STATUS event of that cookie and interface says
+        acked), False (it says not acked) or None (the deadline passed first); deadlines are time.monotonic() values.
+        .close() releases the socket."""
+        raise NotImplementedError
+
     def nl80211_events(self, groups, clock=time.monotonic_ns):
         """A subscription to nl80211's multicast groups named GROUPS (names of the bound family's groups; the ids
         the kernel assigns at boot), one socket joined to every one of them. .next(deadline_ns) answers the whole

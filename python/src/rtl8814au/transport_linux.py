@@ -241,6 +241,14 @@ class LinuxTransport(Transport):
         s = nl._open()  # the family's id and its multicast groups come with the bound socket
         return ScanEvents(nl.codec, s.prid, s.mcast_groups['scan'], ifindex)
 
+    def frame_tx(self):
+        if not LINUX:
+            raise _not_linux('nl80211')
+        from ._nl80211 import FrameTx
+        nl = self._socket()
+        s = nl._open()  # the family's id and its multicast groups come with the bound socket
+        return FrameTx(nl.codec, s.prid, s.mcast_groups['mlme'])
+
     def nl80211_events(self, groups, clock=time.monotonic_ns):
         if not LINUX:
             raise _not_linux('nl80211')

@@ -153,6 +153,22 @@ def test_scan_events_joins_the_scan_group_of_the_bound_nl80211_socket(monkeypatc
     assert made == [(codec, 0x1c, 5, 7)]
 
 
+def test_frame_tx_joins_the_mlme_group_of_the_bound_nl80211_socket(monkeypatch):
+    # on Linux: the frame transmit socket is one of its own, joined to the "mlme" group whose id comes from the
+    # bound socket, as scan_events takes the "scan" one
+    from rtl8814au import _nl80211
+    monkeypatch.setattr(transport_linux, 'LINUX', True)
+    bound = type('Bound', (), {'prid': 0x1c, 'mcast_groups': {'config': 1, 'scan': 5, 'mlme': 7}})()
+    codec = object()
+    nl = type('Nl', (), {'codec': codec, '_open': lambda self: bound})()
+    made = []
+    monkeypatch.setattr(_nl80211, 'FrameTx', lambda *a: made.append(a) or made)
+    t = transport_linux.LinuxTransport()
+    t._nl = nl
+    assert t.frame_tx() is made
+    assert made == [(codec, 0x1c, 7)]
+
+
 # ---- monitor.inject's socket, on a scripted AF_PACKET world (runs on any host) --------------------
 
 class FakePacket(object):
