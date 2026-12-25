@@ -34,8 +34,11 @@ struct dvobj_priv {
 	int iface_nums;
 	struct pwrctrl_priv pwr;
 };
+struct mlme_priv { unsigned int fw_state; };
 struct _ADAPTER {
 	struct net_device *pnetdev;
+	struct mlme_priv mlmepriv;
+	int steps;
 	struct dvobj_priv *dvobj;
 	int net_closed;
 	u8 netif_up;
@@ -54,15 +57,25 @@ struct _ADAPTER {
 #define rcu_read_lock() do {} while (0)
 #define rcu_read_unlock() do {} while (0)
 #define netif_running(d) ((d)->running)
+#define WIFI_STATION_STATE 1u
+#define WIFI_AP_STATE 2u
+#define WIFI_ADHOC_STATE 4u
+#define check_fwstate(m, st) ((m)->fw_state & (st))
+#define MLME_IS_AP(a) ((a)->mlmepriv.fw_state & WIFI_AP_STATE)
+#define MLME_IS_MESH(a) 0
+#define RTW_ROAM_ON_RESUME 2
 
-static int bringups, opens, roams, open_fails;
+static int bringups, opens, roams, mode_cmds, open_fails;
 
 static bool rtw_cfg80211_mon_vif_running(_adapter *a) { return a->mon_vif_running; }
 static void rtw_clr_surprise_removed(_adapter *a) { (void)a; }
 static void rtw_hal_disable_interrupt(_adapter *a) { (void)a; }
 static void rtw_mi_reset_drv_sw(_adapter *a) { (void)a; }
 static void rtw_signal_process(int pid, int sig) { (void)pid; (void)sig; }
-static void rtw_mi_resume_process_normal(_adapter *a) { (void)a; roams++; }
+/* the per-interface step's two actions: a station's resume roam, an AP's mode command */
+static int rtw_chk_roam_flags(_adapter *a, int flag) { (void)a; (void)flag; return 1; }
+static void rtw_roaming(_adapter *a, void *tgt) { (void)tgt; roams++; a->steps++; }
+static void rtw_ap_restore_network(_adapter *a) { mode_cmds++; a->steps++; }
 static void rtw_netif_carrier_off(struct net_device *d) { d->carrier = false; }
 static void rtw_netif_stop_queue(struct net_device *d) { d->queue_on = false; }
 static void rtw_netif_carrier_on(struct net_device *d) { d->carrier = true; }
@@ -144,6 +157,7 @@ static void rig_init(struct rig *r, int ifaces, bool main_up, bool vif_up, bool 
 		r->a[i].pnetdev = &r->nd[i];
 		r->a[i].dvobj = &r->dv;
 		r->a[i].net_closed = _TRUE;
+		r->a[i].mlmepriv.fw_state = WIFI_STATION_STATE;
 	}
 	r->nd[0].running = main_up;
 	r->a[0].netif_up = main_up;
@@ -155,7 +169,7 @@ static void rig_init(struct rig *r, int ifaces, bool main_up, bool vif_up, bool 
 		r->a[1].net_closed = !second_up;
 	}
 	the_primary = &r->a[0];
-	bringups = opens = roams = open_fails = 0;
+	bringups = opens = roams = mode_cmds = open_fails = 0;
 }
 
 static void closed_as_before(const char *name, struct rig *r)
@@ -166,7 +180,7 @@ static void closed_as_before(const char *name, struct rig *r)
 	CHECK(r->a[0].net_closed == _TRUE, "net_closed is not what it was before the suspend");
 	CHECK(!r->nd[0].carrier, "the carrier of the down interface is on");
 	CHECK(!r->nd[0].queue_on, "the queue of the down interface is started");
-	CHECK(roams == 1, "the interfaces' resume step did not run");
+	CHECK(r->a[0].steps == 0, "the per-interface resume step ran on the down interface");
 }
 
 int main(void)
@@ -206,6 +220,7 @@ int main(void)
 	closed_as_before(name, &r);
 	CHECK(r.nd[1].carrier && r.nd[1].queue_on, "the running interface's carrier and queue are not on");
 	CHECK(r.a[1].netif_up == _TRUE && r.a[1].net_closed == _FALSE, "the running interface is not marked open");
+	CHECK(r.a[1].steps == 1, "the running interface did not get its resume step");
 
 	name = "primary down, monitor vif up, second interface down";
 	rig_init(&r, 2, false, true, false);
@@ -221,6 +236,19 @@ int main(void)
 	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
 	CHECK(opens == 0 && bringups == 0, "a device with no running netdev is brought up");
 
+	name = "main down in AP mode, monitor vif up";
+	rig_init(&r, 1, false, true, false);
+	r.a[0].mlmepriv.fw_state = WIFI_AP_STATE;
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	closed_as_before(name, &r);
+	CHECK(mode_cmds == 0, "the mode command is sent to the chip for an AP interface that is down");
+
+	name = "main up in AP mode";
+	rig_init(&r, 1, true, false, false);
+	r.a[0].mlmepriv.fw_state = WIFI_AP_STATE;
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	CHECK(mode_cmds == 1 && r.a[0].steps == 1, "a running AP interface did not get its mode command");
+
 	name = "main down, monitor vif up, the open fails";
 	rig_init(&r, 1, false, true, false);
 	open_fails = 1;
@@ -230,19 +258,19 @@ int main(void)
 	CHECK(r.a[0].net_closed == _TRUE, "net_closed is not what it was before the suspend");
 	CHECK(!r.a[0].bup, "the adapter is loaded after a failed open");
 	CHECK(!r.nd[0].carrier && !r.nd[0].queue_on, "its carrier or queue came on");
-	CHECK(roams == 0, "the interfaces' resume step ran after a failed open");
+	CHECK(roams == 0 && mode_cmds == 0, "the interfaces' resume step ran after a failed open");
 
 	name = "main up, the open fails";
 	rig_init(&r, 1, true, false, false);
 	open_fails = 1;
 	CHECK(rtw_resume_process_normal(&r.a[0]) != _SUCCESS, "a resume whose open failed says it succeeded");
 	CHECK(r.a[0].netif_up == _TRUE && r.a[0].net_closed == _FALSE, "the marks of a running interface changed");
-	CHECK(roams == 0, "the interfaces' resume step ran after a failed open");
+	CHECK(roams == 0 && mode_cmds == 0, "the interfaces' resume step ran after a failed open");
 
 	if (fails) {
 		printf("resume-down: %d checks FAILED\n", fails);
 		return 1;
 	}
-	printf("resume-down: 9 cases passed\n");
+	printf("resume-down: 11 cases passed\n");
 	return 0;
 }

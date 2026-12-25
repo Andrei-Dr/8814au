@@ -14,7 +14,9 @@
 #                       suspend; the open fails: an interface that is down
 #                       is left marked closed, one that runs as the open left
 #                       it; a second interface that is down is left closed
-#                       too; under ASan and UBSan
+#                       too; the per-interface step (a station's resume roam,
+#                       an AP's mode command) runs for an interface whose own
+#                       netdev runs and for no other; under ASan and UBSan
 #
 CC ?= cc
 OSDEP ?= ../../os_dep/linux
@@ -39,6 +41,7 @@ extract.h: $(OSDEP)/os_intfs.c
 	     /^static void rtw_netdev_mark_closed\(_adapter \*padapter\)$$/ || \
 	     /^static bool rtw_dev_netdev_runs\(struct dvobj_priv \*dvobj\)$$/ || \
 	     /^static void rtw_resume_netdevs_settle\(struct dvobj_priv \*dvobj\)$$/ || \
+	     /^void rtw_mi_resume_process_normal\(_adapter \*padapter\)$$/ || \
 	     /^int rtw_resume_process_normal\(_adapter \*padapter\)$$/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@grep -q '^int rtw_resume_process_normal' $@ && grep -q '^unsigned int rtw_os_mon_ifaces_up' $@ || \
