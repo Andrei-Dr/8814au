@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 198,
+  "count": 199,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -823,6 +823,15 @@
       "unit": "code",
       "domain": "usb",
       "doc": "the errno of the last of those, as a positive number (71 is EPROTO); 0 if none"
+    },
+    {
+      "name": "power_save",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "interface",
+      "unit": "flag",
+      "domain": "policy",
+      "doc": "1 when power save can run on this interface: the build has LPS (CONFIG_POWER_SAVING = y), the module was loaded with power save (rtw_power_mgnt other than 0), power save is asked for (iw set power_save on) and the interface is a station; the radio then sleeps while it is linked to an AP and idle. 0 otherwise, and always in the default build, whatever iw get power_save answers"
     },
     {
       "name": "fw_ready",

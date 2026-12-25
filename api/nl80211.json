@@ -578,7 +578,7 @@
       "name": "WIPHY_FLAG_PS_ON_BY_DEFAULT",
       "guard": ["CONFIG_IOCTL_CFG80211"],
       "op": "set",
-      "runtime": "if (regsty->power_mgnt != PS_MODE_ACTIVE)"
+      "runtime": "if (rtw_cfg80211_has_lps() && regsty->power_mgnt != PS_MODE_ACTIVE)"
     },
     {
       "name": "WIPHY_FLAG_PS_ON_BY_DEFAULT",
@@ -627,7 +627,7 @@
   "ext_features": [
     {
       "name": "NL80211_EXT_FEATURE_SET_SCAN_DWELL",
-      "guard": ["CONFIG_IOCTL_CFG80211", "RTW_SCAN_REQUEST_HAS_DURATION"]
+      "guard": ["CONFIG_IOCTL_CFG80211", "RTW_SCAN_REQUEST_HAS_DURATION", "!CONFIG_ATMEL_RC_PATCH"]
     }
   ],
   "ciphers": [

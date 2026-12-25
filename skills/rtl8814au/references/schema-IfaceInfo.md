@@ -46,7 +46,14 @@ Parent skill: rtl8814au
       ]
     },
     "power_save": {
-      "description": "the power save state cfg80211 keeps for the interface (GET_POWER_SAVE), which this driver applies while it is a station linked to an AP; null for the monitor vif, which has none, and when the kernel reports none",
+      "description": "whether power save can run on the interface, from the driver (its ethtool -S row power_save): true when the build has power save (LPS), the module was loaded with it (rtw_power_mgnt other than 0), it is asked for and the interface is a station; the radio then sleeps while it is linked to an AP and idle. false otherwise, and always in the default build, which cannot sleep. null for the monitor vif, which has none, and from a module without the row (built before it): the state is then unknown, and power_save_requested is not it",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "power_save_requested": {
+      "description": "the power save state cfg80211 keeps for the interface (GET_POWER_SAVE, what iw get power_save shows): the last request it accepted, which iface.set_power_save sets, not what the radio does (power_save says that); null for the monitor vif, which has none, and when the kernel reports none",
       "type": [
         "boolean",
         "null"

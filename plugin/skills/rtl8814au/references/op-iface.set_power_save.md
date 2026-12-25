@@ -3,11 +3,11 @@
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 # iface.set_power_save
 
-Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back). A build of the driver with power save (LPS) enters it while the interface is a station linked to an AP; a build without it (the default) refuses on as unsupported.
+Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back). A build of the driver with power save (LPS) enters it while the interface is a station linked to an AP; a build without it (the default) takes the request too and never sleeps: the state read back is the request, not what the radio does.
 
 Parent skill: rtl8814au
 
-cfg80211 hands the driver a request only when it changes the state it keeps, and applies the state again each time a station interface comes up. A build without power save (no LPS: CONFIG_POWER_SAVING = n, the default) refuses on with EOPNOTSUPP, reported as unsupported with nothing changed, so the state stays off; off is taken. A build with LPS records the state on any interface of its own and, when it is turned off, leaves its low power state at once. The driver enters low power only as a station associated with an AP, never as a monitor. So the op refuses, before anything is sent, the monitor vif as invalid_argument (no op gives it power save; the hint names the adapter's own interface) and the adapter's own interface in monitor mode as wrong_state (iface.set_type makes it a station); on any other interface that is no station it sets the state with a warning.
+cfg80211 hands the driver a request only when it changes the state it keeps, and applies the state again each time a station interface comes up. The driver records the request in every build and answers 0. A build without power save (no LPS: CONFIG_POWER_SAVING = n, the default) takes on like any other, and the state then reads on although nothing puts the radio to sleep: what is read back is the last request cfg80211 accepted, not the radio's state. A build with LPS records the state on any interface of its own and, when it is turned off, leaves its low power state at once. The driver enters low power only as a station associated with an AP, never as a monitor. So the op refuses, before anything is sent, the monitor vif as invalid_argument (no op gives it power save; the hint names the adapter's own interface) and the adapter's own interface in monitor mode as wrong_state (iface.set_type makes it a station); on any other interface that is no station it sets the state with a warning.
 
 | | |
 |:---|:---|

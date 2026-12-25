@@ -82,9 +82,11 @@ Parent skill: rtl8814au
           "required": ["kbps", "mcs", "vht_mcs", "vht_nss", "width_mhz", "short_gi"],
           "type": "object"
         }
-      ]
+      ],
+      "description": "the rate of the peer's last unicast data frame as received, not as accepted: taken from the frame's receive status before the driver checks the frame"
     },
     "rx_bytes": {
+      "description": "bytes of the peer's data frames as received, not as accepted: counted as they arrived, 802.11 header included and before reordering, so a duplicate the reorder window drops counts twice",
       "type": [
         "integer",
         "null"

@@ -41,8 +41,8 @@
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "60215d42518be3e1"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "d6e41620afa30bc2"
     },
     "references/limits.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -73,28 +73,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "ae352df33b73d74a"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "bb867d5d8e00a2aa"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "f77006b66077c940"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "e1976437d2b6ef2c"
     },
     "references/op-counters.telemetry.md": {
       "updated_at": "2026-12-20T04:07:08Z",
       "version": "0cb0b20dafa72b25"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "3e155f0e2315fc75"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "00cb6c04997b07cc"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "9cb8dfd9f0b088e2"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "ef625719b297d069"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -109,8 +109,8 @@
       "version": "61e71f11c4924a8d"
     },
     "references/op-iface.info.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
-      "version": "be4cbd79f81165b0"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "d24b808c5265ac51"
     },
     "references/op-iface.list.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -133,8 +133,8 @@
       "version": "2670b318d3d2e4dd"
     },
     "references/op-iface.set_power_save.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
-      "version": "9f7ad6845e91a5d3"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "37d4a436738da8a3"
     },
     "references/op-iface.set_txpower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -149,8 +149,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "ab98e9cbc4faa8dd"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "3ebf8ebef6bac5f2"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -221,8 +221,8 @@
       "version": "bf3250c735849a96"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
-      "version": "f09168d9327f5759"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "530a8bef3503af0c"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -425,8 +425,8 @@
       "version": "466aba8e1d8d36da"
     },
     "references/schema-IfaceInfo.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "bf08d37a9358783d"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "8e22de6ad130c339"
     },
     "references/schema-IfaceList.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -601,8 +601,8 @@
       "version": "aaf3e1b0e41e52f7"
     },
     "references/schema-Station.md": {
-      "updated_at": "2026-12-25T02:18:20Z",
-      "version": "b3778ea5ee201b28"
+      "updated_at": "2026-12-25T06:45:01Z",
+      "version": "03d2aee96a6841bb"
     },
     "references/schema-Stations.md": {
       "updated_at": "2026-12-12T05:04:15Z",
@@ -634,5 +634,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "246366339db9a1f9"
+  "version": "b805ead4a8adc539"
 }
