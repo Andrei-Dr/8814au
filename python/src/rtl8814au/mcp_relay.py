@@ -174,17 +174,17 @@ def _result_why(m, op, params, env, files):
     is decoded only for the op that has one; a capture's result is a fact about the file on this host, so it
     must be what this host wrote (FILES, the call's CaptureFiles): the file made and closed, its path and format
     the client's, its frames and bytes this host's own counts, and its report one a capture gives (the catalog's
-    CaptureReport, its words the SDK's own: taken into ENV with the radio host's words cut). Every number of an
-    ok answer is one a counter holds. A dry run answers no result and touches no file."""
+    CaptureReport, its words the SDK's own: taken into ENV with the radio host's words cut). Every number of the
+    answer, an error's too, is one a counter holds. A dry run answers no result and touches no file."""
     if not isinstance(env, dict):
         return 'the radio host answered %s with something that is not an envelope' % op
     result = env.get('result')
     kind = result.get('$harvest') if isinstance(result, dict) else None
-    if env.get('ok') is not True:
-        return None if kind is None else 'the radio host answered %s with an error that carries a harvest' % op
-    big = _number_why(result)
+    big = _number_why(env)
     if big is not None:
         return 'the radio host answered %s with %s, a number no counter holds' % (op, big)
+    if env.get('ok') is not True:
+        return None if kind is None else 'the radio host answered %s with an error that carries a harvest' % op
     # the client's dry_run as sent: an ok answer means the radio host took it, so it was a bool there and here
     if result is None and params['opts'].get('dry_run') is True:
         return None
@@ -230,18 +230,22 @@ def _number_why(value):
     return None
 
 
+def _own_ms(timeout_ms):
+    """The call's own timeout_ms as this host waits for it: the default for one the radio host refuses."""
+    return timeout_ms if type(timeout_ms) is int and timeout_ms > 0 else DEFAULT_TIMEOUT_MS
+
+
 def _most_ms(params):
     """The longest an op of the call PARAMS can have run, in ms: what the relay waits for its answer."""
-    own = params['opts'].get('timeout_ms')
-    return int(close_grace(own) * 1000) if type(own) is int else None
+    return int(close_grace(_own_ms(params['opts'].get('timeout_ms'))) * 1000)
 
 
 def call_files(m, op, params):
     """The CaptureFiles of the file op OP's call PARAMS (as this host sends them): every step is bound to the
     client's own arguments, never to a step's. They are taken as the radio host binds them: the args and options
     after the line's JSON round trip, through ops.bind_call with this host's catalog M (the hello proved the radio
-    host runs the same SDK version and driver API, so the catalog of the same release) (an explicit null is the param left out, a default filled in, a tuple a list); one call the radio host
-    refuses before its op runs (an argument or option that does not pass) takes no step at all."""
+    host runs the same SDK version and driver API, so the catalog of the same release): an explicit null is the
+    param left out, a default filled in, a tuple a list. One call the radio host refuses before its op runs (an argument or option that does not pass) takes no step at all."""
     from ._capture import session
     try:
         wire = _jsonline.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
@@ -609,8 +613,7 @@ class RemoteCaller(object):
                            'allow': list(allow) if isinstance(allow, (list, tuple)) else allow}}
         # a timeout_ms the radio host refuses (ops.bind_call) sets only how long this host waits for that refusal;
         # a file op of such a call takes no step (call_files)
-        own_ms = (timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool) and timeout_ms > 0
-                  else DEFAULT_TIMEOUT_MS)
+        own_ms = _own_ms(timeout_ms)
         # one deadline for the whole call: a new session's hello, the answer and the one retry all fit in it
         deadline = time.monotonic() + close_grace(own_ms)
         method = self.m.methods.get(op) if isinstance(op, str) else None
@@ -641,7 +644,7 @@ class RemoteCaller(object):
                 if op in HARVESTED:
                     return self._harvest(op, params, deadline - time.monotonic())
                 env = self._request('call', params, deadline - time.monotonic())
-                big = _number_why(env.get('result')) if isinstance(env, dict) and env.get('ok') is True else None
+                big = _number_why(env)          # the whole answer: an error's data too
                 if big is not None:
                     return self._refused(op, 'the radio host answered %s with %s, a number no counter holds'
                                          % (op, big))

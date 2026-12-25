@@ -15,6 +15,8 @@ import time
 import pytest
 
 from rtl8814au import mcp_relay
+from rtl8814au.manifest import load
+from rtl8814au.ops import DEFAULT_TIMEOUT_MS, error_envelope
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 SRC = os.path.join(ROOT, 'python', 'src')
@@ -47,6 +49,9 @@ for line in inp:
         with open(rec, 'w') as f:
             json.dump(got, f)
         steps = []      # later requests of this session ask no step
+    if os.environ.get('RELAY_TEST_ENVELOPE'):
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'result': json.loads(os.environ['RELAY_TEST_ENVELOPE'])})
+        continue
     if os.environ.get('RELAY_TEST_REPLY_ERROR'):
         said = os.environ.get('RELAY_TEST_ERROR_MESSAGE', 'no')
         send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': said}})
@@ -989,7 +994,7 @@ def sample_doc(rows):
     return dict(doc, frames=rows)
 
 
-def sampled(tmp_path, monkeypatch, rows, tally=None, fields=None):
+def sampled(tmp_path, monkeypatch, rows, tally=None, fields=None, timeout_ms=5000):
     """monitor.sample through a radio host that answers ROWS, and its ring numbers with TALLY's keys set (a value
     of None for a key: the key left out), and the harvest's own FIELDS set: (the envelope, whether the session was
     kept)."""
@@ -1004,7 +1009,8 @@ def sampled(tmp_path, monkeypatch, rows, tally=None, fields=None):
     monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
-        return caller.call('monitor.sample', {'ifname': 'wlan0'}, timeout_ms=5000), caller.session is not None
+        return (caller.call('monitor.sample', {'ifname': 'wlan0'}, timeout_ms=timeout_ms),
+                caller.session is not None)
     finally:
         caller.close(1)
 
@@ -1107,6 +1113,14 @@ def test_a_sampled_count_at_the_top_of_a_64_bit_counter_is_taken(tmp_path, monke
 def test_a_sampled_run_time_past_the_calls_own_bound_is_refused(tmp_path, monkeypatch, ran_ms):
     # the call's timeout_ms is 5000: the relay waits 10 s for its answer, so no sample of it ran longer
     env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'ran_ms': ran_ms})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+
+
+@pytest.mark.parametrize('timeout_ms', [True, 'x', 0, None])
+def test_a_sampled_run_time_is_bounded_whatever_timeout_the_call_gave(tmp_path, monkeypatch, timeout_ms):
+    # a timeout_ms the radio host would refuse: the relay waits the default's time, so no sample ran longer
+    most = int(mcp_relay.close_grace(DEFAULT_TIMEOUT_MS) * 1000)
+    env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'ran_ms': most + 1}, timeout_ms=timeout_ms)
     assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
 
 
