@@ -150,7 +150,7 @@ ALIASES = {
     'mode': ('type',), 'operation': ('op',), 'transmit': ('tx',), 'statistics': ('counters',),
     'packet': ('frame',), 'sniff': ('capture', 'sample'), 'offline': ('down',), 'online': ('up',),
     'regdomain': ('regulatory', 'domain'), 'detail': ('info',), 'health': ('doctor',), 'diagnose': ('doctor',),
-    'nearby': ('bss',),
+    'nearby': ('seen',),          # what is nearby is what a scan has seen, never the one BSS this station is on
 }
 _ALIASES = dict((_stem(k), tuple(_stem(w) for w in v)) for k, v in ALIASES.items())
 

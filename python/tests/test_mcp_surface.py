@@ -426,6 +426,17 @@ def test_find_ranks_the_op_first_for_its_intent(op):
     assert [h['op'] for h in env['result']['hits']][:1] == [op], env['result']['hits'][:3]
 
 
+# "nearby" is a query word for what a scan has seen: it lifts scan.run for access points nearby, and leaves the
+# stations of this interface to station.list, never to station.link (the one access point this station is on)
+@pytest.mark.parametrize('q,first,above', [('scan for nearby access points now', 'scan.run', 'ap.status'),
+                                           ('list nearby stations', 'station.list', 'station.link')])
+def test_find_ranks_nearby_queries_as_their_intent(q, first, above):
+    env = answer(server()[0].handle(call(meta.FIND, {'q': q, 'limit': 10})))
+    hits = [h['op'] for h in env['result']['hits']]
+    assert hits[:1] == [first], hits[:3]
+    assert above not in hits or hits.index(first) < hits.index(above)
+
+
 def test_a_hit_is_the_op_its_signature_its_safety_and_how_to_use_it():
     env = answer(server()[0].handle(call(meta.FIND, {'q': 'bring the interface down', 'limit': 1})))
     hit, = env['result']['hits']
