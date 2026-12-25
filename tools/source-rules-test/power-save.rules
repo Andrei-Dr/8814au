@@ -32,3 +32,11 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
 call wiphy->flags \|= WIPHY_FLAG_PS_ON_BY_DEFAULT; inside if \(rtw_cfg80211_has_lps\(\) && regsty->power_mgnt != PS_MODE_ACTIVE\)
 count 1 wiphy->flags \|= WIPHY_FLAG_PS_ON_BY_DEFAULT;
 count 1 wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
+
+# ethtool -S power_save is the read that says what the radio can do with the
+# request (tools/ps-state-test runs the rule and holds the row to it).
+
+rule power save can run only with LPS in the build, the module's power save, the request and the station role, all four
+in include/rtw_ps_state.h rtw_ps_can_run
+call return lps_built && leisure_ps && requested && station;
+count 1 return

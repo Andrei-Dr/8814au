@@ -6432,3 +6432,15 @@ perl s/\telse\n\t\twiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;\n//
 mutant regression 3483 (power-save.rules): a request that was recorded is answered with an error
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(rtw_lps_ctrl_wk_cmd\(padapter, LPS_CTRL_LEAVE_CFG80211_PWRMGMT, 0\);\n#endif\n\n)\treturn 0;/$1\treturn -EOPNOTSUPP;/
+
+mutant regression 3484 (power-save.rules): power save is said to run in a build without LPS
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return leisure_ps && requested && station;/
+
+mutant regression 3485 (power-save.rules): power save is said to run on an interface that is no station
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return lps_built && leisure_ps && requested;/
+
+mutant regression 3486 (power-save.rules): power save is said to run in a module loaded with power save off
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return lps_built && requested && station;/

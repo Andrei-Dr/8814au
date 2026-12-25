@@ -21,6 +21,7 @@
 #include <rtw_dig_bcn.h>
 #include <rtw_edcca_mode.h>
 #include <rtw_fw_identity.h>
+#include <rtw_ps_state.h>
 #ifdef CONFIG_IOCTL_CFG80211
 #include <rtw_wifi_regd.h>
 #endif
