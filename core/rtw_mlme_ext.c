@@ -16639,6 +16639,14 @@ static bool scan_abort_hdl(_adapter *adapter)
 				);
 		}
 		pmlmeext->scan_abort = _FALSE;
+		/*
+		 * For the survey's end, which answers the request
+		 * (rtw_surveydone_event_callback()): a request that named a
+		 * dwell and was cut short is answered as aborted. One that
+		 * named none keeps the answer it always had, complete.
+		 */
+		if (ss->duration)
+			pmlmeext->scan_aborted = _TRUE;
 		ret = _TRUE;
 	}
 
@@ -17769,6 +17777,13 @@ operation_by_state:
 			rtw_noise_measure(padapter, scan_ch, _FALSE, 0, scan_ms / 2);
 #endif
 		set_survey_timer(pmlmeext, scan_ms);
+		/*
+		 * An abort raised while this step ran found no timer to bring
+		 * forward. Checked after the arm, not before: whichever of the
+		 * two comes second finds the timer armed.
+		 */
+		if (pmlmeext->scan_abort)
+			kick_survey_timer(pmlmeext);
 		break;
 	}
 

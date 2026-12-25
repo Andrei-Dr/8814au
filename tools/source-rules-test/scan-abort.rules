@@ -1,0 +1,71 @@
+# A scan abort ends a survey whatever its dwell. The survey reads the abort
+# flag when its channel timer fires, so an abort brings that timer forward:
+# only a timer that is armed (each firing queues one survey command, and one
+# more than the survey has steps would start a survey of its own), on every
+# turn of the abort's wait, in the abort that does not wait, and by the survey
+# step itself when the flag went up while it ran. The flag stays up while the
+# survey is under way, and only an abort raises it. The survey's end answers
+# the request, once: as aborted when the request named a dwell or the abort's
+# wait ran out, else as complete, the answer such a scan always had.
+# tools/scan-abort-test runs the functions against a clock and a queue.
+
+rule an abort brings the survey's pending timer forward on every turn of its wait
+in core/rtw_mlme.c _rtw_wait_scan_done
+order if \(_TRUE == abort && pmlmeext->scan_abort\) => kick_survey_timer\(pmlmeext\); => rtw_msleep_os\(20\);
+count 1 kick_survey_timer\(
+never set_survey_timer\(
+never mlme_set_scan_to_timer\(
+
+rule only an abort raises the flag, and it stays up while the survey is under way
+in core/rtw_mlme.c _rtw_wait_scan_done
+order if \(_TRUE == abort\) => pmlmeext->scan_abort = _TRUE; => rtw_msleep_os\(20\);
+count 1 pmlmeext->scan_abort = _TRUE;
+never pmlmeext->scan_abort = abort;
+count 2 pmlmeext->scan_abort = _FALSE;
+order if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _FALSE; => rtw_indicate_scan_done\(adapter, _TRUE\); => pmlmeext->scan_abort = _FALSE; => pmlmeext->scan_aborted = _TRUE;
+
+rule a wait that ran out answers nothing itself: the survey's end does, as aborted
+in core/rtw_mlme.c _rtw_wait_scan_done
+count 1 rtw_indicate_scan_done\(
+count 1 pmlmeext->scan_aborted = _TRUE;
+
+rule the command thread, which runs the survey's steps, does not sleep in the wait
+in core/rtw_mlme.c _rtw_wait_scan_done
+need bool on_cmd_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;
+order if \(_TRUE == abort && pmlmeext->scan_abort\) => kick_survey_timer\(pmlmeext\); => if \(on_cmd_thread\) => break; => rtw_msleep_os\(20\);
+
+rule the BSS start's wait ends a survey on the command thread and waits it out elsewhere
+in core/rtw_mlme.c rtw_scan_wait_completed_or_end
+order if \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\) => rtw_scan_abort\(adapter\); => else => rtw_scan_wait_completed\(adapter\);
+
+rule the BSS start takes that wait before it resumes the beacon
+in core/rtw_ap.c start_bss_network
+order rtw_scan_wait_completed_or_end\(padapter\); => ResumeTxBeacon\(padapter\);
+never rtw_scan_wait_completed\(padapter\);
+
+rule the abort that does not wait brings the timer forward too
+in core/rtw_mlme.c rtw_scan_abort_no_wait
+order pmlmeext->scan_abort = _TRUE; => kick_survey_timer\(pmlmeext\);
+
+rule only an armed timer is moved
+in include/osdep_service_linux.h _set_timer_pending
+need mod_timer_pending\(&ptimer->timer, \(jiffies \+ \(delay_time \* HZ / 1000\)\)\);
+never mod_timer\(
+
+rule a survey step that armed its dwell under an abort brings it forward itself
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+order set_survey_timer\(pmlmeext, scan_ms\); => if \(pmlmeext->scan_abort\) => kick_survey_timer\(pmlmeext\);
+
+rule a survey cut short answers aborted only for a request that named a dwell
+in core/rtw_mlme_ext.c scan_abort_hdl
+guard if \(ss->duration\) => pmlmeext->scan_aborted = _TRUE;
+count 1 pmlmeext->scan_aborted = _TRUE;
+
+rule the survey's end answers the request with what the abort left
+in core/rtw_mlme.c rtw_surveydone_event_callback
+order aborted = pmlmeext->scan_aborted \? _TRUE : _FALSE; => pmlmeext->scan_aborted = _FALSE; => rtw_indicate_scan_done\(adapter, aborted\);
+never rtw_indicate_scan_done\(adapter, _FALSE\);
+
+rule a survey request starts with no abort carried in
+in core/rtw_cmd.c rtw_sitesurvey_cmd
+order padapter->mlmeextpriv\.scan_abort = _FALSE; => padapter->mlmeextpriv\.scan_aborted = _FALSE; => set_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\);
