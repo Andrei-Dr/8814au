@@ -51,7 +51,7 @@ guard if \(rtStatus == _SUCCESS\) => rtStatus = _FWFreeToGo8814A\(Adapter\);
 count 1 _FWFreeToGo8814A\(
 count 1 ^pHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);$
 count 1 ^pHalData->fw_dl_ms = 0;$
-order pHalData->fw_dl_ms = 0; => pFirmware = \(PRT_FIRMWARE_8814\)rtw_zmalloc\(sizeof\(RT_FIRMWARE_8814\)\); => goto exit;
+order pHalData->fw_dl_ms = 0; => pFirmware = \(PRT_FIRMWARE_8814\)rtw_zmalloc\(sizeof\(RT_FIRMWARE_8814\)\);
 guard if \(pFirmware->ulFwLength == 0\) \{ => rtStatus = _FAIL; => goto exit;
 
 rule a firmware that did not start is an error in the log, and the interface comes up without it, as before
