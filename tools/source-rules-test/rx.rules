@@ -144,6 +144,25 @@ order psta->sta_recvpriv\.defrag_start = rtw_get_current_time\(\); => psta->sta_
 in core/rtw_recv.c
 count 1 defrag_session = session;
 
+# No fragment continues an MSDU past RTW_RX_DEFRAG_TIMEOUT_MS
+# (rtw_rx_frag_follows()), and there is no timer: the station's next
+# fragment drops such an MSDU first, through the one helper that frees and
+# counts a queue, so that the two refusals below it (a fragment that is not
+# the peer's, a copy of a fragment that waits) keep only an MSDU that can
+# still be completed.
+rule an unfinished MSDU past its time limit is dropped and counted once when the station's next fragment arrives, under the queue's lock, ahead of the two refusals that keep a waiting MSDU
+in core/rtw_recv.c recvframe_defrag_q_expire
+guard if \(_rtw_queue_empty\(defrag_q\) == _TRUE\) => return; before if \(rtw_rx_defrag_expired\(
+guard if \(rtw_rx_defrag_expired\(rtw_get_passing_time_ms\(start\)\)\) => recvframe_defrag_q_drop\(adapter, defrag_q\);
+count 1 recvframe_defrag_q_drop\(
+never defrag_q_free\(|defrag_q_unpark\(|rtw_free_recvframe\(|rtw_list_delete\(|rtw_rx_drop\(
+in core/rtw_recv.c recvframe_chk_defrag
+order _enter_critical_bh\(&pdefrag_q->lock, &irqL\); => if \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{ => recvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\); => if \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{ => if \(recvframe_defrag_copy\(pdefrag_q, pfhdr, fragnum, psta->sta_recvpriv\.defrag_start\)\) \{
+never defrag_q_free\(|defrag_q_unpark\(|rtw_list_delete\(
+only rtw_free_recvframe\( => ^rtw_free_recvframe\((precv_frame|prtnframe), pfree_recv_queue\);$
+in core/rtw_recv.c
+count 1 recvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);
+
 # TKIP countermeasures close the link at the second MIC failure in 60 s.
 # A frame whose packet number its key already took (RTW_RX_STALE, the test
 # rtw_rx_replay_check() makes when the frame is delivered) is a copy: it is
