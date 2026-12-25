@@ -6,11 +6,6 @@
 # a free put by hand between a holder's lookup and its use (main.c says how,
 # shim.h what stands in for the rest of the driver).
 #
-# This file is named GNUmakefile, not Makefile, on purpose: the root
-# `make check` runs every tools/*/Makefile, and the cases here are red until
-# the free of an entry waits for its holders. When they are green this file
-# is renamed Makefile, and from then on `make check` runs it.
-#
 #   make check          every case, each in a process of its own; ASan and UBSan.
 #                       One line per case; a red case names its reason.
 #
