@@ -575,6 +575,7 @@ struct mlme_ext_priv {
 	systime last_scan_time;
 	u8	scan_abort;
 	u8	scan_aborted;	/* the survey saw scan_abort and ends on it: its end answers the request as aborted */
+	u32	survey_seq;	/* the surveys asked for (rtw_sitesurvey_cmd(), under pmlmepriv->lock): an abort tells its survey from the next by it */
 	u8 join_abort;	/* the join issued before an abort is to end: rtw_join_abort.h */
 	/*
 	 * How wide the radio is tuned while a join waits for the first beacon

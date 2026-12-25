@@ -2176,8 +2176,11 @@ inline void rtw_indicate_scan_done(_adapter *padapter, bool aborted)
 
 static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 {
+	_irqL irqL;
 	systime start;
 	u32 pass_ms;
+	u32 seq = 0;
+	bool raised = _FALSE, answer = _FALSE;
 	struct mlme_priv *pmlmepriv = &(adapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(adapter->mlmeextpriv);
 	/* as rtw_cmd_wait() tells it */
@@ -2185,9 +2188,25 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 
 	start = rtw_get_current_time();
 
-	/* a wait that aborts nothing leaves the flag to whoever raised it */
-	if (_TRUE == abort)
-		pmlmeext->scan_abort = _TRUE;
+	/*
+	 * A wait that aborts nothing leaves the flag to whoever raised it. An
+	 * abort is of the survey that is under way: the flag goes up against
+	 * that one, under the lock a survey is asked for and ended under, or
+	 * not at all. With none under way there is nothing to end, and a
+	 * survey asked for from here on is not this abort's to wait for.
+	 */
+	if (_TRUE == abort) {
+		_enter_critical_bh(&pmlmepriv->lock, &irqL);
+		if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
+			pmlmeext->scan_abort = _TRUE;
+			seq = pmlmeext->survey_seq;
+			raised = _TRUE;
+		}
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+		if (!raised)
+			goto exit;
+	}
 
 	while (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)
 	       && rtw_get_passing_time_ms(start) <= timeout_ms) {
@@ -2220,13 +2239,32 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 	}
 
 	if (_TRUE == abort) {
+		/*
+		 * Under the lock the survey's end takes: what is stored here is
+		 * stored against a survey that is still under way, and against
+		 * the one the flag went up for.
+		 */
+		_enter_critical_bh(&pmlmepriv->lock, &irqL);
 		if (!check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
 			/* ended: a flag it did not read is not the next survey's */
 			pmlmeext->scan_abort = _FALSE;
+		} else if (pmlmeext->survey_seq != seq) {
+			/* ended, and another was asked for since: nothing of this abort is that one's */
 		} else if (RTW_CANNOT_RUN(adapter)) {
-			/* no step will run to end it: the request is answered here */
-			rtw_indicate_scan_done(adapter, _TRUE);
+			/* no step will run to end it: the request is answered here, once the lock is let go */
+			answer = _TRUE;
 			pmlmeext->scan_abort = _FALSE;
+#ifdef CONFIG_CONCURRENT_MODE
+		} else if (pmlmepriv->scanning_via_buddy_intf) {
+			/*
+			 * The request rides a buddy's survey: this interface has
+			 * no survey to read the flag or to end. Answered here, as
+			 * a wait that ran out always was; the buddy's end finds
+			 * no request of this interface then.
+			 */
+			answer = _TRUE;
+			pmlmeext->scan_abort = _FALSE;
+#endif
 		} else {
 			/*
 			 * Still under way: the caller is the command thread, which
@@ -2239,8 +2277,14 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 			pmlmeext->scan_aborted = _TRUE;
 			RTW_INFO(FUNC_NDEV_FMT"waiting for scan_abort time out!\n", FUNC_NDEV_ARG(adapter->pnetdev));
 		}
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+		/* it takes the request's lock, which is taken ahead of this one */
+		if (answer)
+			rtw_indicate_scan_done(adapter, _TRUE);
 	}
 
+exit:
 	pass_ms = rtw_get_passing_time_ms(start);
 
 	return pass_ms;

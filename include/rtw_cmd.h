@@ -402,7 +402,6 @@ struct sitesurvey_parm {
 
 	u32 token; 	/* 80211k use it to identify caller */
 	u16 duration;	/* 0: use default, otherwise: channel scan time (a user's scan request only) */
-	u16 meas_duration;	/* the duration a measurement request names: the timeout estimate only */
 	u8 igi;		/* 0: use defalut */
 	u8 bw;		/* 0: use default */
 };

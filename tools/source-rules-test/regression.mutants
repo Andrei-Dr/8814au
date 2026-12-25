@@ -6463,7 +6463,7 @@ perl s/(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/$1\t\t\tpmlmeext->scan_abort = 
 
 mutant regression 3403 (scan-abort.rules): a wait that aborts nothing writes the flag: it wipes another caller's abort
 file core/rtw_mlme.c
-perl s/\tif \(_TRUE == abort\)\n\t\tpmlmeext->scan_abort = _TRUE;/\tpmlmeext->scan_abort = abort;/
+perl s/\t\t\tpmlmeext->scan_abort = _TRUE;\n\t\t\tseq = /\t\t\tpmlmeext->scan_abort = abort;\n\t\t\tseq = /
 
 mutant regression 3404 (scan-abort.rules): a timer that is not armed is armed: a survey command more than the survey has steps starts a survey of its own
 file include/osdep_service_linux.h
@@ -6505,17 +6505,57 @@ mutant regression 3413 (scan-abort.rules): a wait for the survey's end raises th
 file core/rtw_mlme.c
 perl s/_rtw_wait_scan_done\(adapter, _FALSE, ss->scan_timeout_ms\);/_rtw_wait_scan_done(adapter, _TRUE, ss->scan_timeout_ms);/
 
+mutant regression 3523 (scan-abort.rules): the abort's flag goes up with no survey under way: one asked for next is cleared of it, waited on and answered aborted after its whole length
+file core/rtw_mlme.c
+perl s/\t\tif \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{\n(\t\t\tpmlmeext->scan_abort = _TRUE;\n\t\t\tseq = pmlmeext->survey_seq;\n\t\t\traised = _TRUE;\n)\t\t\}\n/$1/
+
+mutant regression 3524 (scan-abort.rules): the abort's flag goes up outside the lock a survey is asked for under
+file core/rtw_mlme.c
+perl s/(\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\n\t\tif \(!raised\))/$2/; s/(\t\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\t\tif \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{\n\t\t\tpmlmeext->scan_abort = _TRUE;)/$1\t\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n$2/
+
+mutant regression 3525 (scan-abort.rules): an abort that met no survey waits for one asked for since and stores its answer against it
+file core/rtw_mlme.c
+perl s/\n\t\tif \(!raised\)\n\t\t\tgoto exit;\n//
+
+mutant regression 3526 (scan-abort.rules): a wait that ran out stores its answer after the lock is let go: the survey's end in between leaves it up
+file core/rtw_mlme.c
+perl s/(\t\t\} else \{\n(?:\t\t\t[^\n]*\n)+?)(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/\t\t} else {\n\t\t\tanswer = _FALSE;\n\t\t}\n\t\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n\t\t_enter_critical_bh(&pmlmepriv->lock, &irqL);\n\t\tif (raised) {\n$2/
+
+mutant regression 3527 (scan-abort.rules): a wait that ran out stores its answer against a survey asked for after the one its flag went up for
+file core/rtw_mlme.c
+perl s/\t\t\} else if \(pmlmeext->survey_seq != seq\) \{\n[^\n]*\n//
+
+mutant regression 3528 (scan-abort.rules): the request is answered under the lock: the answer takes the request's lock, which is taken ahead of it
+file core/rtw_mlme.c
+perl s/\t\t\tanswer = _TRUE;\n/\t\t\trtw_indicate_scan_done(adapter, _TRUE);\n/
+
+mutant regression 3529 (scan-abort.rules): a survey asked for is not counted: an abort cannot tell it from the one before
+file core/rtw_cmd.c
+perl s/\tpadapter->mlmeextpriv\.survey_seq\+\+;\n//
+
+mutant regression 3530 (scan-abort.rules): the survey of a measurement request is asked for outside the lock
+file core/rtw_rm.c
+perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\trtw_sitesurvey_cmd\(prm->psta->padapter, &parm\);\n)\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/
+
+mutant regression 3531 (scan-abort.rules): an abort on an interface whose request rides a buddy's survey leaves the request to the buddy's end, and its flag and answer up
+file core/rtw_mlme.c
+perl s/\#ifdef CONFIG_CONCURRENT_MODE\n\t\t\} else if \(pmlmepriv->scanning_via_buddy_intf\) \{\n(?:\t\t\t[^\n]*\n)+?\#endif\n//
+
+mutant regression 3532 (scan-abort.rules): an abort on an interface whose request rides a buddy's survey stores an answer no survey of that interface will give
+file core/rtw_mlme.c
+perl s/(\t\t\t \* no request of this interface then\.\n\t\t\t \*\/\n)\t\t\tanswer = _TRUE;\n\t\t\tpmlmeext->scan_abort = _FALSE;\n/$1\t\t\tpmlmeext->scan_aborted = _TRUE;\n/
+
 mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
 file core/rtw_rm.c
-perl s/\tparm\.meas_duration = prm->q\.meas_dur;/\tparm.duration = prm->q.meas_dur;/
+perl s/(\t\/\* parm\.bw = BW_20M; \*\/\n)/\tparm.duration = prm->q.meas_dur;\n$1/
 
 mutant regression 3422 (scan-dwell.rules): the survey's state takes a measurement's duration where its request names no dwell
 file core/rtw_mlme_ext.c
 perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->duration : parm->meas_duration;/
 
-mutant regression 3423 (scan-dwell.rules): the scan's timeout estimate loses the duration of a measurement request
+mutant regression 3423 (scan-dwell.rules): the scan's timeout is worked out from the duration a peer's measurement request names: about 46 minutes of watchdog for the longest
 file core/rtw_cmd.c
-perl s/pparm->duration \? pparm->duration : pparm->meas_duration\)/pparm->duration)/
+perl s/rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\)/rtw_scan_timeout_decision(padapter, !pparm ? 0 : pparm->duration ? pparm->duration : pparm->meas_duration)/
 
 mutant regression 3424 (scan-dwell.rules): a request that named a dwell and got no survey is reported complete again
 file os_dep/linux/ioctl_cfg80211.c
@@ -6528,6 +6568,10 @@ perl s/scan_via_buddy = dwell_ms \? _FALSE : rtw_cfg80211_scan_via_buddy/scan_vi
 mutant regression 3426 (scan-dwell.rules): the survey's baseline pass halves a dwell the request named again
 file core/rtw_mlme_ext.c
 perl s/scan_ms = rtw_scan_bl_ms\(scan_ms, ss->duration\);/scan_ms = scan_ms \/ 2;/
+
+mutant regression 3521 (scan-dwell.rules): the survey step of a build with a fixed time per channel reads a link state it does not declare: the build does not compile
+file core/rtw_mlme_ext.c
+perl s/\t\/\* the arm that sets the fixed time per channel reads the link state \*\/\n\tstruct mlme_priv \*pmlmepriv = &padapter->mlmepriv;\n//
 
 mutant regression 3441 (mgmt-tx-status.rules): a write that completed with an error is answered "not sent", which is tried again
 file core/rtw_mlme_ext.c

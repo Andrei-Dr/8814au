@@ -372,6 +372,8 @@ int rm_sitesurvey(struct rm_obj *prm)
 	u8 ch_num=0, op_class=0, val8;
 	struct rtw_ieee80211_channel *pch_set;
 	struct sitesurvey_parm parm;
+	struct mlme_priv *pmlmepriv = &prm->psta->padapter->mlmepriv;
+	_irqL irqL;
 
 
 	RTW_INFO("RM: rmid=%x %s\n",prm->rmid, __func__);
@@ -410,13 +412,16 @@ int rm_sitesurvey(struct rm_obj *prm)
 	parm.igi = 0;
 	parm.token = prm->rmid;
 	/*
-	 * the request's duration is a peer's: it goes to the scan's timeout
-	 * estimate, never into parm.duration, the channel timer's dwell
+	 * the duration the request names is a peer's and sets no timer: the
+	 * survey runs for its own time per channel, and the scan's timeout is
+	 * worked out from that
 	 */
-	parm.meas_duration = prm->q.meas_dur;
 	/* parm.bw = BW_20M; */
 
+	/* as every caller of it: a survey is asked for under the lock an abort raises its flag under */
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 	rtw_sitesurvey_cmd(prm->psta->padapter, &parm);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
 
 	return _SUCCESS;
 }

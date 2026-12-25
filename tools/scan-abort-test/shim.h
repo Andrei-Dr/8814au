@@ -7,6 +7,8 @@
  *
  * Configuration: none of CONFIG_P2P, CONFIG_LPS, CONFIG_P2P_PS. They add
  * branches that do not change when an abort ends a survey.
+ * CONFIG_CONCURRENT_MODE is the second build of the Makefile: an interface
+ * whose request rides a buddy's survey.
  */
 #ifndef SCAN_ABORT_SHIM_H
 #define SCAN_ABORT_SHIM_H
@@ -19,6 +21,7 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef u32 systime;
+typedef int _irqL;
 
 #define _TRUE 1
 #define _FALSE 0
@@ -42,7 +45,6 @@ typedef struct {
 struct sitesurvey_parm {
 	int scan_mode;
 	u16 duration;
-	u16 meas_duration;	/* include/rtw_cmd.h: rtw_sitesurvey_cmd()'s timeout estimate reads it */
 };
 
 struct cmd_obj {
@@ -59,8 +61,13 @@ struct ss_res {
 	u32 scan_timeout_ms;
 };
 
+/* the lock is a count of its holders: one at most (main.c) */
 struct mlme_priv {
 	u32 fw_state;
+	int lock;
+#ifdef CONFIG_CONCURRENT_MODE
+	u8 scanning_via_buddy_intf;	/* its request rides a buddy's survey: under survey, with none of its own */
+#endif
 	int scan_mode;
 	systime scan_start_time;
 	_timer scan_to_timer;
@@ -70,6 +77,7 @@ struct mlme_ext_priv {
 	u8 scan_abort;
 	/* the survey was ended by an abort: what its end answers the request with */
 	u8 scan_aborted;
+	u32 survey_seq;
 	int scan_state;
 	struct ss_res sitesurvey_res;
 	_timer survey_timer;
@@ -89,8 +97,18 @@ typedef struct _ADAPTER {
 void *sim_current(void);
 #define current sim_current()
 
-#define RTW_CANNOT_RUN(a) ((a)->cannot_run)
-#define check_fwstate(m, s) (((m)->fw_state & (s)) ? _TRUE : _FALSE)
+/*
+ * The two tests the abort's wait makes are where another CPU gets in: each is
+ * a point at which main.c lets one act, when this one holds no lock.
+ */
+bool sim_cannot_run(_adapter *a);
+bool sim_check_fwstate(struct mlme_priv *m, u32 s);
+#define RTW_CANNOT_RUN(a) sim_cannot_run(a)
+#define check_fwstate(m, s) sim_check_fwstate((m), (s))
+void sim_lock(int *l);
+void sim_unlock(int *l);
+#define _enter_critical_bh(l, irql) do { (void)(irql); sim_lock(l); } while (0)
+#define _exit_critical_bh(l, irql) do { (void)(irql); sim_unlock(l); } while (0)
 #define set_fwstate(m, s) ((m)->fw_state |= (s))
 #define _clr_fwstate_(m, s) ((m)->fw_state &= ~(u32)(s))
 #define mlmeext_scan_state(e) ((e)->scan_state)
