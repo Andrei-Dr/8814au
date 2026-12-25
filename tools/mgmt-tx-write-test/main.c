@@ -310,9 +310,51 @@ static void test_write_wait(void)
 	CHECK(sc.other.status == RTW_SCTX_SUBMITTED && sc.other.done.done == 0);
 }
 
+/*
+ * dump_mgntframe_and_wait(), the older wait: it answers whether the write
+ * completed within its bound, and takes back only the context it set
+ */
+static void test_older_wait(void)
+{
+	s32 r;
+
+	scene(X_PENDING, W_COMPLETES, 0);
+	r = dump_mgntframe_and_wait(&sc.adapter, &sc.frame, 100);
+	CHECK(r == _SUCCESS);
+	CHECK(sc.xmits == 1 && sc.waits == 1 && sc.buf.sctx == NULL);
+
+	/* no completion within the bound: its own context comes off the buffer */
+	scene(X_PENDING, W_NOTHING, 0);
+	r = dump_mgntframe_and_wait(&sc.adapter, &sc.frame, 100);
+	CHECK(r == _FAIL);
+	CHECK(sc.buf.sctx == NULL);
+
+	/* refused before the write */
+	scene(X_REFUSED, W_NOTHING, 0);
+	r = dump_mgntframe_and_wait(&sc.adapter, &sc.frame, 100);
+	CHECK(r == _FAIL);
+	CHECK(sc.waits == 0 && sc.buf.sctx == NULL);
+
+	/* the buffer of its completed write carries another wait's context: it stays */
+	scene(X_PENDING, W_REUSED, 0);
+	r = dump_mgntframe_and_wait(&sc.adapter, &sc.frame, 100);
+	CHECK(r == _SUCCESS);
+	CHECK(sc.buf.sctx == &sc.other);
+	CHECK(sc.other.status == RTW_SCTX_SUBMITTED && sc.other.done.done == 0);
+	CHECK(sc.adapter.xmitpriv.lock_sctx == 0 && sc.waits_locked == 0);
+
+	/* an interface that cannot run: nothing is handed over */
+	scene(X_PENDING, W_NOTHING, 0);
+	sc.adapter.stopped = true;
+	r = dump_mgntframe_and_wait(&sc.adapter, &sc.frame, 100);
+	CHECK(r == _FAIL);
+	CHECK(sc.xmits == 0 && sc.buf_frees == 1 && sc.frame_frees == 1);
+}
+
 int main(void)
 {
 	test_write_wait();
+	test_older_wait();
 	CHECK(t_lock_twice == 0);
 	printf("mgmt-tx-write-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
