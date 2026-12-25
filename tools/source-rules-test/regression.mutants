@@ -6420,3 +6420,35 @@ perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn
 mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
 file core/rtw_cmd.c
 perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
+
+mutant regression 3401 (scan-abort.rules): the abort's wait does not bring the survey's timer forward: a survey with a long dwell runs on past the wait
+file core/rtw_mlme.c
+perl s/\t\tif \(_TRUE == abort && pmlmeext->scan_abort\)\n\t\t\tkick_survey_timer\(pmlmeext\);\n//
+
+mutant regression 3402 (scan-abort.rules): a wait that ran out drops the flag while the survey is under way: the survey never reads it
+file core/rtw_mlme.c
+perl s/(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/$1\t\t\tpmlmeext->scan_abort = _FALSE;\n/
+
+mutant regression 3403 (scan-abort.rules): a wait that aborts nothing writes the flag: it wipes another caller's abort
+file core/rtw_mlme.c
+perl s/\tif \(_TRUE == abort\)\n\t\tpmlmeext->scan_abort = _TRUE;/\tpmlmeext->scan_abort = abort;/
+
+mutant regression 3404 (scan-abort.rules): a timer that is not armed is armed: a survey command more than the survey has steps starts a survey of its own
+file include/osdep_service_linux.h
+perl s/mod_timer_pending\(&ptimer->timer/mod_timer(&ptimer->timer/
+
+mutant regression 3405 (scan-abort.rules): a scan without a named dwell that is cut short inside the wait is answered aborted: not the answer it had
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(ss->duration\)\n\t\t\tpmlmeext->scan_aborted = _TRUE;/\t\tpmlmeext->scan_aborted = _TRUE;/
+
+mutant regression 3406 (scan-abort.rules): the survey's end answers complete whatever the abort left
+file core/rtw_mlme.c
+perl s/rtw_indicate_scan_done\(adapter, aborted\);/rtw_indicate_scan_done(adapter, _FALSE);/
+
+mutant regression 3407 (scan-abort.rules): a step that armed its dwell under an abort waits it out
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(pmlmeext->scan_abort\)\n\t\t\tkick_survey_timer\(pmlmeext\);\n//
+
+mutant regression 3408 (scan-abort.rules): a wait that ran out answers the request while the survey still runs
+file core/rtw_mlme.c
+perl s/(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/$1\t\t\trtw_indicate_scan_done(adapter, _TRUE);\n/
