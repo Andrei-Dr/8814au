@@ -6440,3 +6440,7 @@ perl s/deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);
 mutant regression 3425 (scan-dwell.rules): a request that names a dwell shares a buddy interface's survey and its time per channel
 file os_dep/linux/ioctl_cfg80211.c
 perl s/scan_via_buddy = dwell_ms \? _FALSE : rtw_cfg80211_scan_via_buddy/scan_via_buddy = rtw_cfg80211_scan_via_buddy/
+
+mutant regression 3426 (scan-dwell.rules): the survey's baseline pass halves a dwell the request named again
+file core/rtw_mlme_ext.c
+perl s/scan_ms = rtw_scan_bl_ms\(scan_ms, ss->duration\);/scan_ms = scan_ms \/ 2;/

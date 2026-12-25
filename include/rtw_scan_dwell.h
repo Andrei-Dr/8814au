@@ -66,8 +66,7 @@ static inline int rtw_scan_unrun_aborted(int refused, u16 dwell_ms)
  */
 static inline u16 rtw_scan_bl_ms(u16 scan_ms, u16 dwell_ms)
 {
-	(void)dwell_ms;
-	return scan_ms / 2;
+	return dwell_ms ? scan_ms : scan_ms / 2;
 }
 
 #endif /* __RTW_SCAN_DWELL_H_ */

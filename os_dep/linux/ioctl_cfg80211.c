@@ -4148,10 +4148,13 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 	 * is done; duration_mandatory needs nothing more, the dwell is kept.
 	 * A request that names one and gets no survey of its own (a busy
 	 * exit below, or a buddy interface's survey it would have shared) is
-	 * reported aborted.
+	 * reported aborted. A build whose survey has a fixed time per channel
+	 * (CONFIG_ATMEL_RC_PATCH) takes no dwell and advertises none.
 	 */
+#ifndef CONFIG_ATMEL_RC_PATCH
 	if (rtw_scan_dwell_ms(request->duration, &dwell_ms) < 0)
 		return -EINVAL;
+#endif
 #endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
@@ -12045,8 +12048,10 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #endif
 
 #if RTW_SCAN_REQUEST_HAS_DURATION
-	/* a scan request's dwell per channel is taken (cfg80211_rtw_scan()) */
+	/* a scan request's dwell per channel is taken (cfg80211_rtw_scan()): only where the survey runs for it */
+#ifndef CONFIG_ATMEL_RC_PATCH
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL);
+#endif
 #endif
 }
 

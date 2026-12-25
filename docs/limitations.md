@@ -5,6 +5,7 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - 802.1X dynamic WEP is not supported: per-station WEP keys are refused with EINVAL on every path (nl80211, WEXT through cfg80211, the legacy ioctls), so a WEXT client does not fall back to installing one as a shared default key.
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
+- A scan that names a dwell per channel (`iw dev <if> scan duration N`) while the station is associated keeps the station off its own channel for that time on each channel it visits: the driver takes the dwell as given and does not shorten it.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
 - The transmit stamp of an injected frame (`SO_TIMESTAMPING` with `SOF_TIMESTAMPING_TX_SOFTWARE` on the sending
   socket) is a software stamp of the moment the driver submits the USB transfer that carries the frame

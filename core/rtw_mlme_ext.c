@@ -15,6 +15,7 @@
 #define _RTW_MLME_EXT_C_
 
 #include <drv_types.h>
+#include <rtw_scan_dwell.h>
 #ifdef CONFIG_IOCTL_CFG80211
 	#include <rtw_wifi_regd.h>
 #endif /* CONFIG_IOCTL_CFG80211 */
@@ -17751,8 +17752,9 @@ operation_by_state:
 #endif
 
 #if defined(CONFIG_ANTENNA_DIVERSITY) || defined(DBG_SCAN_SW_ANTDIV_BL)
+		/* the baseline pass halves the survey's own time, never a dwell the request named */
 		if (ss->is_sw_antdiv_bl_scan)
-			scan_ms = scan_ms / 2;
+			scan_ms = rtw_scan_bl_ms(scan_ms, ss->duration);
 #endif
 
 #ifdef CONFIG_RTW_ACS
