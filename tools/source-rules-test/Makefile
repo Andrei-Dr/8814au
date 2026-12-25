@@ -30,8 +30,8 @@
 # entries are added, never dropped or loosened.
 #
 #   make check          the release gate: everything of check-fast, then
-#                       engine-diff, then the mutants once more on the
-#                       sanitizer build (make mutants-san)
+#                       engine-diff and mutant-diff, then the mutants once
+#                       more on the sanitizer build (make mutants-san)
 #   make check-fast     the inner loop and the push guard: engine-test, the
 #                       tool's own tests (selftest.sh) and the cases of
 #                       header-defaults.awk (make selftest), then every rule
@@ -68,6 +68,11 @@
 #   make engine-diff    the C engine (rules.c) against rules.awk on DIFF_N
 #                       random edits of the source (engine-diff.sh), DIFF_JOBS
 #                       at once (MUTANT_JOBS when DIFF_JOBS is not set, else 1)
+#   make mutant-diff    the engine's mutant passes, with their shortcuts (the
+#                       edit made in memory, the groups a mutant cannot
+#                       change left out), against plain passes on the same
+#                       edits made by edit.awk or perl (mutant-diff.sh):
+#                       MDIFF_N mutants of each kind, DIFF_JOBS at once
 #
 SRC ?= ../..
 CC ?= cc
@@ -80,9 +85,9 @@ CFLAGS := $(BASE_CFLAGS) $(SAN)
 ENGINE := rules-engine
 FAST := rules-engine-fast
 
-.PHONY: check check-fast selftest rules rules-awk mutants mutants-san engine-test engine-diff clean
+.PHONY: check check-fast selftest rules rules-awk mutants mutants-san engine-test engine-diff mutant-diff clean
 
-check: check-fast engine-diff mutants-san
+check: check-fast engine-diff mutant-diff mutants-san
 
 check-fast: engine-test selftest rules mutants
 
@@ -101,6 +106,9 @@ engine-test: rx-test
 
 engine-diff: $(ENGINE)
 	@SRC=$(SRC) DIFF_JOBS=$${DIFF_JOBS:-$${MUTANT_JOBS:-1}} sh engine-diff.sh ./$(ENGINE)
+
+mutant-diff: $(ENGINE)
+	@SRC=$(SRC) DIFF_JOBS=$${DIFF_JOBS:-$${MUTANT_JOBS:-1}} sh mutant-diff.sh ./$(ENGINE)
 
 selftest: $(ENGINE)
 	@sh selftest.sh

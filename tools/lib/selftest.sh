@@ -109,6 +109,39 @@ printf 'MV_FAIL="^FAIL "\n. "%s"\nmv_init\nmv_judge one 1 k.log\nmv_summary ", 3
 sh run.sh > out.txt 2>&1
 expect "the suffix is not on the count line" [ "$(tail -n 1 out.txt)" = "1 of 1 mutants killed, 0 survived, 0 aborted, 3 skipped (Python < 3.11)" ]
 
+# a name and a failure line with backslashes in them are printed and kept as
+# they are, one by one and in a batch (the echo of some shells reads "\t",
+# "\0" and "\c" in its text: "\c" ends the output there, newline and all,
+# and the verdict line after it is no longer at the start of a line)
+mkdir "$w/bs" && cd "$w/bs" || exit 2
+printf '%s\n' 'FAIL t.c:1: /a\0\b\c/ x' > bs.log
+printf 'all 2 checks pass\n' > p.log
+printf '%s\t1\tbs.log\n%s\t0\tp.log\n' 'e1 \t and \c' 'e2 passes' > rows.tsv
+cut -f1 rows.tsv > names.txt
+cat > one.sh <<'EOF'
+MV_FAIL='^FAIL '
+. "$LIB"
+mv_init
+mv_judge 'e1 \t and \c' 1 bs.log
+mv_judge 'e2 passes' 0 p.log
+mv_summary
+EOF
+cat > all.sh <<'EOF'
+MV_FAIL='^FAIL '
+. "$LIB"
+mv_init
+mv_judge_all rows.tsv names.txt
+mv_summary
+EOF
+LIB=$lib sh one.sh > one.txt 2>&1
+LIB=$lib sh all.sh > all.txt 2>&1
+for f in one all; do
+	expect "backslashes, $f: the verdicts are not printed as they are" sh -c '
+		grep -qxF "killed   e1 \\t and \\c :: FAIL t.c:1: /a\\0\\b\\c/ x" "$1" && grep -qx "SURVIVED e2 passes" "$1"' sh $f.txt
+	d=$(sed -n 's/^mutant logs: //p' $f.txt)
+	expect "backslashes, $f: the kept log does not name the mutant as it is" grep -qxF 'mutant e1 \t and \c' "${d:-/nonexistent}/1.log"
+done
+
 # a link that fails: GNU ld names the source line of a debug build in the
 # shape "<file>:<line>: ", the shape of some tests' own failure line
 mkdir "$w/link" && cd "$w/link" || exit 2
@@ -156,17 +189,17 @@ MV_FAIL='^FAIL '
 MV_LIMIT=5
 . "$lib"
 mv_init
-sh -c 'echo "FAIL t.c:5: before the hang"; exec sleep 311' > h1.log 2>&1
+sh -c 'echo "FAIL t.c:5: before the hang"; exec sleep 311.$$' > h1.log 2>&1
 mv_judge "h1 a hang after its line" "\$?" h1.log
-sh -c 'echo "case 3"; exec sleep 312' > h2.log 2>&1
+sh -c 'echo "case 3"; exec sleep 312.$$' > h2.log 2>&1
 mv_judge "h2 a hang with no line" "\$?" h2.log
-sh -c 'sleep 317 & sleep 318; echo "FAIL t.c:7: after the sleeps"; exit 1' > h3.log 2>&1
+sh -c 'sleep 317.$$ & sleep 318.$$; echo "FAIL t.c:7: after the sleeps"; exit 1' > h3.log 2>&1
 mv_judge "h3 a hang with a child of its own" "\$?" h3.log
 sh -c 'sleep 1; echo "FAIL t.c:9: in time"; exit 1' > h4.log 2>&1
 mv_judge "h4 a run under the limit" "\$?" h4.log
 mv_summary
 EOF
-sh hang.sh > out.txt 2>&1 &
+sh "$w/hang/hang.sh" > out.txt 2>&1 &
 hp=$!
 n=0
 while kill -0 "$hp" 2>/dev/null && [ "$n" -lt 90 ]; do sleep 1; n=$((n + 1)); done
@@ -182,14 +215,16 @@ expect "h4 (under the limit) is not killed on its line as it is" grep -qx 'kille
 expect "no killed line for h2 or h3" sh -c '! grep -qE "^killed   h[23] " "$1"' sh out.txt
 expect "the last line is not \"2 of 4 mutants killed, 0 survived, 0 aborted, 2 timed out\"" \
 	[ "$(tail -n 1 out.txt)" = "2 of 4 mutants killed, 0 survived, 0 aborted, 2 timed out" ]
-expect "a process of a hung run outlived the limit" sh -c '! ps -A -o args= | grep -qE "^sleep 31[1278]$"'
+# (the processes of this test only: its sleeps end in its own pid, its
+# runners are named by their path, so that copies of it can run at once)
+expect "a process of a hung run outlived the limit" sh -c '! ps -A -o args= | grep -qE "^sleep 31[1278]\\.$1$"' sh "$$"
 # the watchdog ends with its runner, with or without mv_summary
 printf 'MV_FAIL=x\nMV_LIMIT=3\n. "%s"\nmv_init\nexit 3\n' "$lib" > wdexit.sh
-sh wdexit.sh > out2.txt 2>&1
+sh "$w/hang/wdexit.sh" > out2.txt 2>&1
 n=0
-while ps -A -o args= | grep -q '[w]dexit\.sh' && [ "$n" -lt 4 ]; do sleep 1; n=$((n + 1)); done
-expect "the watchdog outlives a runner that exits without mv_summary" sh -c '! ps -A -o args= | grep -q "[w]dexit\.sh"'
-expect "the watchdog outlives a runner that ends with mv_summary" sh -c '! ps -A -o args= | grep -q "[h]ang\.sh"'
+while ps -A -o args= | grep -v grep | grep -qF "$w/hang/wdexit.sh" && [ "$n" -lt 4 ]; do sleep 1; n=$((n + 1)); done
+expect "the watchdog outlives a runner that exits without mv_summary" sh -c '! ps -A -o args= | grep -v grep | grep -qF "$1"' sh "$w/hang/wdexit.sh"
+expect "the watchdog outlives a runner that ends with mv_summary" sh -c '! ps -A -o args= | grep -v grep | grep -qF "$1"' sh "$w/hang/hang.sh"
 printf 'MV_FAIL=x\nMV_LIMIT=0\n. "%s"\nmv_init\necho reached\n' "$lib" > badlimit.sh
 sh badlimit.sh > out3.txt 2>&1
 expect "a limit that is not a positive number of seconds does not stop the run" sh -c '[ "$1" != 0 ] && ! grep -q reached "$2"' sh "$?" out3.txt
@@ -300,6 +335,16 @@ expect "a row of no result is not ABORTED, or the rows after it not judged" sh -
 expect "a row of no result after the limit is not TIMEOUT, or the rows after it not judged" sh -c '
 	grep -q "^TIMEOUT  m8 no result (no result when the limit of 600 s ended the run; log: " "$1" &&
 	grep -q "^killed   b6 a long line :: " "$1" && [ "$(tail -n 1 "$1")" = "3 of 8 mutants killed, 1 survived, 3 aborted, 1 timed out" ]' sh gaplate.txt
+# a batch behind a mutant judged on its own: its logs are kept after that
+# one's, and the count holds all of them
+printf "${B}mv_judge 'a0 judged on its own' 1 kill.log\nmv_judge_all ab.tsv abnames.txt\nmv_summary\n" > mixed.sh
+sh mixed.sh > mixed.txt 2>&1
+dm=$(sed -n 's/^mutant logs: //p' mixed.txt)
+expect "a batch behind one mv_judge does not keep its logs after that one's" sh -c '
+	[ -n "$1" ] && [ "$(ls "$1" | wc -l | tr -d " ")" = 3 ] && grep -qx "mutant a0 judged on its own" "$1/1.log" &&
+	grep -qx "mutant c1 died" "$1/2.log" && grep -qx "mutant c2 died early" "$1/3.log"' sh "$dm"
+expect "a batch behind one mv_judge does not count \"1 of 3 mutants killed, 0 survived, 2 aborted\"" \
+	[ "$(tail -n 1 mixed.txt)" = "1 of 3 mutants killed, 0 survived, 2 aborted" ]
 cd "$w" || exit 2
 
 # the tree check on made-up runners: the good ones pass, every way around the

@@ -137,3 +137,31 @@ bcn-confirm-test	kill	FAIL main.c:60: rtw_bcn_confirm_due(&c, 100) == 0
 bcn-confirm-test	none	FAIL hz-refusal: the header compiles at HZ 24
 scan-dwell-test	kill	main.c:47: dwell(1, &ms) == 0 && ms == 2
 scan-dwell-test	none	scan-dwell-test: 1 of 65544 checks FAILED
+# the rule engine's checks: the FAIL line of each; their counts, the engine's refusals and the runner's own lines are none
+rules-engine-test	kill	FAIL rx: /[[:up:]]/ is not refused as "a class name awk does not know" (taken)
+rules-engine-test	kill	FAIL rx: /a{2,}/ does not translate
+rules-engine-test	kill	FAIL ./ap-coex.rules:12: the coexistence check holds: core/rtw_ap.c rtw_ap_coex() has no statement matching /^x$/
+rules-engine-test	kill	FAIL selftest: parse, engine: the output is not selftest/parse.expected
+rules-engine-test	kill	FAIL mutant-diff: ./keys.rules:4: consequence emptied (core/rtw_security.c repl 10 12): the mutant run's pass is not the plain pass of its edit (kept: /x/o3)
+rules-engine-test	kill	FAIL engine-diff: edit 3, core/rtw_ap.c swap 2432-2432 2436-2439: the engine does not print what rules.awk prints (overlay kept: /x/o3)
+rules-engine-test	none	rx: 6510 of 6512 cases as expected
+rules-engine-test	none	source rules: 2 of 11 failed
+rules-engine-test	kill	rules: a range whose end comes before its start in /first[z-a]/
+rules-engine-test	kill	rules: a "^" after the start of an expression, group or alternative in /7 ^return _FAIL;$/
+rules-engine-test	kill	rules: /a(/ (as /a(/): parentheses not balanced
+rules-engine-test	none	rules: out of memory
+rules-engine-test	none	rules: fork: Resource temporarily unavailable
+rules-engine-test	none	rules: wait: Interrupted system call
+rules-engine-test	none	rules: cannot write /x/m.tsv
+rules-engine-test	none	rules: internal pattern /a(/ does not compile
+rules-engine-test	none	rules.awk selftest: 2 of 122 checks failed
+rules-engine-test	none	engine-diff: 7 of 8 edits print the same bytes (seed 1; 8 made; work kept in /x)
+rules-engine-test	none	checks: rx-cases rules
+rules-engine-test	none	worker 1 ended (signal 6) on mutant 1 (selftest-abort: the pass dies behind its failure line)
+# the library's own runner: the test's FAIL lines; its count and the runner's own lines are none
+lib	kill	FAIL selftest: mv_judge_all does not print the lines of the calls one by one
+lib	kill	FAIL selftest: a batch behind one mv_judge does not count "1 of 3 mutants killed, 0 survived, 2 aborted"
+lib	none	mutant-verdict selftest: 2 of 77 checks failed
+lib	none	FAIL shapes: lib takes as kill, wants none: x
+lib	none	the unchanged library fails its test:
+lib	none	verdict.mutants: unknown line: perl2 s/a/b/

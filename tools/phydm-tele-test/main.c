@@ -681,6 +681,10 @@ static void test_window(void)
  * generation's formula, checked field against field - and the tick never
  * goes backwards.
  */
+#define RACE_MIN_MS	300	/* the race runs this long on any host */
+#define RACE_MIN_READS	1000	/* and until the reader has made more reads than this */
+#define RACE_MAX_MS	30000	/* or this long, when the reads do not come */
+
 struct race_ctx {
 	struct rtw_phydm_tele *rec;
 	_Atomic int stop;
@@ -795,17 +799,24 @@ static void test_race(void)
 	struct rtw_phydm_tele rec;
 	struct race_ctx c = { .rec = &rec };
 	pthread_t w, r;
+	int ms;
 
 	setup_rec(&rec);
 	if (pthread_create(&w, NULL, race_writer, &c) != 0 || pthread_create(&r, NULL, race_reader, &c) != 0) {
 		CHECK(0, "no thread");
 		return;
 	}
-	usleep(300000);
+	/*
+	 * 300 ms of race at least. A loaded host gives the reader a small share
+	 * of that time, so the race goes on until the reads the check below
+	 * wants are in; the ceiling ends the wait for a reader that makes none.
+	 */
+	for (ms = 0; ms < RACE_MIN_MS || (atomic_load(&c.reads) <= RACE_MIN_READS && ms < RACE_MAX_MS); ms += 10)
+		usleep(10000);
 	atomic_store(&c.stop, 1);
 	pthread_join(w, NULL);
 	pthread_join(r, NULL);
-	CHECK(atomic_load(&c.reads) > 1000, "the race ran only %d reads", atomic_load(&c.reads));
+	CHECK(atomic_load(&c.reads) > RACE_MIN_READS, "the race ran only %d reads", atomic_load(&c.reads));
 	CHECK(atomic_load(&c.bad) == 0, "%d racy reads saw a torn or foreign record", atomic_load(&c.bad));
 	printf("phydm-tele: the race read the record %d times while the tick filled it\n",
 	       atomic_load(&c.reads));
