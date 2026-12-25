@@ -1,17 +1,19 @@
 # Power save of an interface (`iw dev <if> set power_save on|off`,
 # nl80211 NL80211_CMD_SET_POWER_SAVE). cfg80211 keeps the state the driver
-# took (wdev->ps) and answers GET_POWER_SAVE from it, so the driver takes
-# "on" only in a build that has power save to apply: LPS, which the module's
-# default build leaves out (CONFIG_POWER_SAVING = n). There "on" is refused
-# before anything is stored, and the state the kernel reports is the state
-# the radio is in. "Off" is always taken: it is what the radio does.
+# took (wdev->ps) and answers GET_POWER_SAVE from it: the driver has no say
+# in that answer. The handler takes "on" and "off" in every build and
+# answers 0, as it always did: a build without LPS (the module's default,
+# CONFIG_POWER_SAVING = n) records the request and nothing sleeps. A refusal
+# there would be an error where `iw`, NetworkManager and the SDK had success.
+# Only the monitor vif, which has no power save of its own, is refused.
 
-rule a build without LPS refuses power save on before it stores it, and off is taken
+rule every build takes power save on and off and answers 0: only the monitor vif is refused
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_power_mgmt
-guard if \(enabled && !rtw_cfg80211_has_lps\(\)\) => return -EOPNOTSUPP; before rtw_wdev_priv->power_mgmt = enabled;
-order if \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\) => if \(enabled && !rtw_cfg80211_has_lps\(\)\) => rtw_wdev_priv->power_mgmt = enabled; => return 0;
-count 2 return -EOPNOTSUPP;
+guard if \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\) => return -EOPNOTSUPP; before rtw_wdev_priv->power_mgmt = enabled;
+call rtw_wdev_priv->power_mgmt = enabled; before return 0;
+count 1 return -EOPNOTSUPP;
 count 1 return 0;
+count 0 rtw_cfg80211_has_lps
 
 rule the build has LPS exactly when it compiles LPS
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_has_lps
