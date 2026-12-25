@@ -28,7 +28,8 @@ from operator import length_hint
 from . import _impl, _py, bpf
 from .backend import PacketBackend
 from ._py import RingCorrupt
-from .frame import CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count, no_signal_of
+from .frame import (BadTally, CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count,
+                    no_signal_of)
 from .ring import Ring, ViewHeld
 from .. import pcap
 from ..errors import CaptureError, Rtl8814auError
@@ -166,9 +167,20 @@ class Harvest(object):
                 'engine': self.engine, 'payload': self.payload}
 
 
+# the keys of a sample harvest's wire form (Harvest.to_json)
+_HARVEST_KEYS = ('$harvest', 'frames', 'tally', 'ended', 'ran_ms', 'store', 'engine', 'payload')
+
+
 def finish_sample(doc):
     """The SampleResult of a Harvest's wire form DOC: its frames decoded here, the report counted here from the
-    radio host's numbers, exactly as _sample() builds it from the ring."""
+    radio host's numbers, exactly as _sample() builds it from the ring. A row no ring delivers raises BadRow, and
+    numbers or fields no sample gives raise BadTally."""
+    if not isinstance(doc, dict) or set(doc) != set(_HARVEST_KEYS):
+        raise BadTally('the sample is not the %d fields a harvest carries' % len(_HARVEST_KEYS))
+    if not (isinstance(doc['ended'], str) and type(doc['ran_ms']) is int and doc['ran_ms'] >= 0
+            and doc['store'] in ('full', 'radiotap') and isinstance(doc['engine'], dict)
+            and type(doc['payload']) is bool):
+        raise BadTally('the sample\'s ended, ran_ms, store, engine or payload is not one a sample gives')
     frames = frames_of(doc['frames'])
     # the engine names the host that ran each part: the harvest the radio host's, the parser this one's
     engine = dict(doc['engine'], parser=_impl.engine_info()['parser'])

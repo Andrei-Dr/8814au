@@ -498,6 +498,8 @@ class RemoteCaller(object):
                     return _finish(env)
                 except session.BadRow as e:
                     why = 'the radio host sent a sampled frame the ring never delivers (%s)' % e
+                except session.BadTally as e:
+                    why = 'the radio host sent a sample no ring gives (%s)' % e
             return self._refused(op, why)
         files = call_files(self.m, op, params)
 

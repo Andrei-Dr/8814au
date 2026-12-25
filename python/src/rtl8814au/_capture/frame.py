@@ -274,12 +274,60 @@ class Tally(object):
     def to_json(self):
         return dict((key, getattr(self, key)) for key in self.__slots__)
 
+    # the numbers a closed ring counts: whole numbers of 0 or more, the interface's drops when it could read them,
+    # and how its accounting came out
+    _COUNTS = ('frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped', 'ring_freezes', 'block_bytes',
+               'blocks', 'retire_ms', 'max_block_hold_ms', 'blocks_seen', 'blocks_timed_out')
+    _ACCOUNTING = ('exact', 'inexact', 'not_drained')
+
     @classmethod
     def from_json(cls, doc):
+        """The Tally of the wire form DOC (to_json()), held to what a closed ring counts: anything else raises
+        BadTally, so a radio host's numbers that no ring gives are refused, never taken or failed on."""
+        if not isinstance(doc, dict) or set(doc) != set(cls.__slots__):
+            raise BadTally('the ring numbers are not the %d a ring counts' % len(cls.__slots__))
+        for key in cls._COUNTS:
+            if not _whole(doc[key]):
+                raise BadTally('%s %.24r is not a whole number of 0 or more' % (key, doc[key]))
+        if doc['accounting'] not in cls._ACCOUNTING:
+            raise BadTally('accounting %.24r is not %s' % (doc['accounting'], ' or '.join(cls._ACCOUNTING)))
+        if doc['netdev_rx_dropped'] is not None and not _whole(doc['netdev_rx_dropped']):
+            raise BadTally('netdev_rx_dropped %.24r is not a whole number of 0 or more, or null'
+                           % (doc['netdev_rx_dropped'],))
+        _check_mac_window(doc['mac_window'])
         self = cls()
         for key in cls.__slots__:
             setattr(self, key, doc[key])
         return self
+
+
+class BadTally(ValueError):
+    """Ring numbers that came from the radio host are not ones a closed ring counts."""
+
+
+def _whole(v):
+    return type(v) is int and v >= 0
+
+
+def _check_mac_window(win):
+    """WIN, the MAC's receive counts as they crossed the line, as macrx.window() answers them: ({received,
+    fifo_dropped, reads}, None) with whole numbers of 0 or more, or (None, {code, reason}) with a code of
+    macrx.CODES; None (no close counted) is taken too. Anything else raises BadTally."""
+    if win is None:
+        return
+    if not isinstance(win, (list, tuple)) or len(win) != 2:
+        raise BadTally('the MAC receive counts are not [counts, reason]')
+    counts, why = win
+    if (counts is None) == (why is None):
+        raise BadTally('the MAC receive counts carry %s' % ('neither counts nor a reason' if counts is None
+                                                           else 'both counts and a reason'))
+    if counts is not None:
+        keys = ('received', 'fifo_dropped', 'reads')
+        if not isinstance(counts, dict) or set(counts) != set(keys) or not all(_whole(counts[k]) for k in keys):
+            raise BadTally('the MAC receive counts are not whole numbers of 0 or more for %s' % ', '.join(keys))
+    elif (not isinstance(why, dict) or set(why) != {'code', 'reason'} or why['code'] not in macrx.CODES
+          or not isinstance(why['reason'], str)):
+        raise BadTally('the MAC receive counts carry no reason of %s' % ', '.join(macrx.CODES))
 
 
 def no_signal_of(frames, ampdu):

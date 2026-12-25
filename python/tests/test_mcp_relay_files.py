@@ -448,7 +448,10 @@ def test_a_line_nested_too_deep_too_many_containers_or_of_the_wrong_shape_drops_
         kept = caller.session is not None
     finally:
         caller.close(1)
-    assert env['ok'] is False and env['error']['code'] == 'unavailable' and not kept
+    # a line too deep or too wide is no answer (unavailable); a sample of the wrong shape is one no ring gives, refused
+    # as a bad frame row is (permission)
+    assert env['ok'] is False and not kept
+    assert env['error']['code'] == ('permission' if b'$harvest' in line else 'unavailable'), env
     assert took < 3                 # at once, not at the call's deadline
 
 
@@ -945,9 +948,16 @@ def sample_doc(rows):
     return dict(doc, frames=rows)
 
 
-def sampled(tmp_path, monkeypatch, rows):
-    """monitor.sample through a radio host that answers ROWS: (the envelope, whether the session was kept)."""
-    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(sample_doc(rows)))
+def sampled(tmp_path, monkeypatch, rows, tally=None):
+    """monitor.sample through a radio host that answers ROWS, and its ring numbers with TALLY's keys set (a value
+    of None for a key: the key left out): (the envelope, whether the session was kept)."""
+    doc = sample_doc(rows)
+    for key, value in (tally or {}).items():
+        if value is None:
+            del doc['tally'][key]
+        else:
+            doc['tally'][key] = value
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(doc))
     monkeypatch.delenv('RELAY_TEST_STEPS', raising=False)
     monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
@@ -970,6 +980,50 @@ def test_a_sampled_frame_row_as_the_ring_delivers_it_is_taken(tmp_path, monkeypa
     env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]])
     assert env['ok'] is True and kept
     assert [(f['len'], f['cap_len']) for f in env['result']['frames']] == [(200, 8)]
+
+
+COUNTS = {'received': 10, 'fifo_dropped': 1, 'reads': 2}
+
+
+# the MAC's receive counts over the sample (macrx.window): ({received, fifo_dropped, reads}, None) or
+# (None, {code, reason}); anything else is no window a ring reads, and is refused as a bad frame row is
+@pytest.mark.parametrize('window', [
+    'x', 7, [], [COUNTS], [COUNTS, None, None], [None, None], [COUNTS, {'code': 'open', 'reason': 'r'}],
+    [{'received': 10, 'fifo_dropped': 1}, None], [dict(COUNTS, more=1), None], [dict(COUNTS, received=-1), None],
+    [dict(COUNTS, received=True), None], [dict(COUNTS, reads='2'), None], [dict(COUNTS, received=1.5), None],
+    [None, {'code': 'bogus', 'reason': 'r'}], [None, {'code': 'open'}], [None, {'code': 'open', 'reason': 7}],
+    [None, 'open'], [None, {'code': 'open', 'reason': 'r', 'more': 1}]])
+def test_a_sampled_mac_count_window_no_ring_reads_is_refused(tmp_path, monkeypatch, window):
+    env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]], {'mac_window': window})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+@pytest.mark.parametrize('key,value', [
+    ('kernel_stored', 'x'), ('frames_returned', -1), ('kernel_dropped', True), ('blocks', 1.5), ('ring_freezes', []),
+    ('accounting', 7), ('accounting', 'complete'), ('netdev_rx_dropped', 'x'), ('max_block_hold_ms', -1),
+    ('mac_window', None), ('frames_unread', None)])
+def test_a_sampled_ring_number_no_ring_counts_is_refused(tmp_path, monkeypatch, key, value):
+    # a value None leaves the key out
+    env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]], {key: value})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+def test_a_sampled_ring_with_more_numbers_than_a_ring_counts_is_refused(tmp_path, monkeypatch):
+    env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]], {'bogus': 1})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+
+
+@pytest.mark.parametrize('window,said', [
+    ([COUNTS, None], {'mac_received': 10, 'mac_fifo_dropped': 1, 'mac_reads': 2, 'completeness_unavailable': None}),
+    ([None, {'code': 'not_read', 'reason': 'r'}],
+     {'mac_received': None, 'completeness_unavailable': {'code': 'not_read', 'reason': 'r'}})])
+def test_a_sampled_mac_count_window_as_the_ring_reads_it_is_taken(tmp_path, monkeypatch, window, said):
+    env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]], {'mac_window': window})
+    assert env['ok'] is True and kept, env
+    report = env['result']['capture']
+    assert dict((k, report[k]) for k in said) == said
 
 
 def test_a_heard_frame_row_the_ring_never_delivers_is_refused():
