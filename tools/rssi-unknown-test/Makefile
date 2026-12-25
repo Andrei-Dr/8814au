@@ -8,7 +8,7 @@
 # of the source by extract.sh, over the driver's own station row
 # (include/cmn_info/rtw_sta_info.h), not copies.
 #
-#   make check          a peer not measured yet registers at start level 0
+#   make check          a peer not measured yet registers at start level 1
 #                       and a measured one at the level of its signal; no
 #                       RSSI command is sent for it; the smallest and largest
 #                       RSSI leave it out, keep their values when no peer is

@@ -64,17 +64,25 @@ mutant() {
 
 # the registration's start level
 # (the vendor's code: its test of a known RSSI goes too, as an unsigned
-# value is always known and gcc's -Wtype-limits refuses the test)
+# value is always known and gcc's -Wtype-limits refuses the test. No RSSI
+# tells this one from the source: the -1 reads as 255, above 40, and gets
+# level 1 as it does there, and 0 to 100 read the same. It is killed by the
+# type the function takes the RSSI in, which the test names.)
 mutant "registration: the RSSI is taken unsigned" $P/phydm_rainfo.c \
-	's/(\t\t       \/\*\@index of sta_info array, not MACID\*\/\n\t\t       )s8 rssi_from_assoc\)/$1u8 rssi_from_assoc)/; s/\n\t\/\* not measured yet: no start level[^\n]*\n\tif \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = 0;\n\telse if \(rssi_from_assoc > 40\)/\n\tif (rssi_from_assoc > 40)/'
+	's/(\t\t       \/\*\@index of sta_info array, not MACID\*\/\n\t\t       )s8 rssi_from_assoc\)/$1u8 rssi_from_assoc)/; s/\n\t\/\*\n\t \* Not measured yet:.*?\*\/\n\tif \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = 1;\n\telse if \(rssi_from_assoc > 40\)/\n\tif (rssi_from_assoc > 40)/s'
 mutant "registration: a peer not measured yet is not counted" $H/hal_dm.c \
 	's/\n\t\/\* none of the peer.s frames measured yet: phydm starts it[^\n]*\n\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);\n/\n/'
 mutant "registration: every peer is counted" $H/hal_dm.c \
 	's/\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n(\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);)/$1/'
 mutant "registration: an entry with no row is counted" $H/hal_dm.c \
 	's/(\tif \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n)(\n\t\/\*[^\n]*\n\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);\n)/$2$1/'
-mutant "registration: a peer not measured yet starts at level 1" $P/phydm_rainfo.c \
-	's/(if \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = )0;/${1}1;/'
+mutant "registration: a peer not measured yet starts at level 0" $P/phydm_rainfo.c \
+	's/(if \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = )1;/${1}0;/'
+# (the signed type kept: the -1 falls through the table to its last arm, level 0)
+mutant "registration: a peer not measured yet is read off the table" $P/phydm_rainfo.c \
+	's/\tif \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = 1;\n\telse if \(rssi_from_assoc > 40\)/\tif (rssi_from_assoc > 40)/'
+mutant "registration: a signal above 40 starts at level 2" $P/phydm_rainfo.c \
+	's/(else if \(rssi_from_assoc > 40\)\n\t\tinit_ra_lv = )1;/${1}2;/'
 
 # the RSSI command
 mutant "RSSI command: sent for a peer not measured yet" $P/phydm_rssi_monitor.c \
