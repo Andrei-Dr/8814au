@@ -439,7 +439,7 @@ int main(void)
 	advance(30);
 	caller_is_cmd_thread = true;
 	t0 = now;
-	rtw_scan_wait_completed_or_end(&adapter);
+	rtw_scan_wait_completed(&adapter);
 	CHECK("it does not sleep", now == t0);
 	CHECK("it aborts nothing: the scan was asked for", under_survey() && !e->scan_abort && !e->scan_aborted);
 	CHECK("the survey's timer is left alone", e->survey_timer.armed && e->survey_timer.at > now);
@@ -452,7 +452,7 @@ int main(void)
 	start_survey(0);
 	advance(30);
 	t0 = now;
-	rtw_scan_wait_completed_or_end(&adapter);
+	rtw_scan_wait_completed(&adapter);
 	CHECK("the survey is waited out", !under_survey() && now > t0 && visits == N_CH);
 	CHECK("answered once, complete", answers == 1 && indications == 1 && !last_aborted);
 

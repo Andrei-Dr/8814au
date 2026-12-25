@@ -2278,21 +2278,6 @@ void rtw_scan_abort(_adapter *adapter)
 }
 
 /*
- * For a caller that goes on whether or not the survey is over and needs no
- * result of it (the BSS start, which puts the beacon on the air). Off the
- * command thread the survey is waited out, as rtw_scan_wait_completed() does.
- * The command thread cannot wait it out: there the survey is told to end,
- * which it does at its next command, and the caller goes on at once.
- */
-void rtw_scan_wait_completed_or_end(_adapter *adapter)
-{
-	if (GET_PRIMARY_ADAPTER(adapter)->cmdThread == current)
-		rtw_scan_abort(adapter);
-	else
-		rtw_scan_wait_completed(adapter);
-}
-
-/*
  * Arm assoc_timer, for the timeout of a join that starts or for the answer
  * of one that ended: its run answers the join (rtw_join_abort.h). With
  * pmlmepriv->lock held; rtw_join_timer_set_locking() takes it.
