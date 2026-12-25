@@ -165,3 +165,19 @@ in core/rtw_mlme_ext.c rtw_mlmeext_disconnect
 need ^pmlmeext->dtim = 0;$
 in core/rtw_mlme_ext.c
 count 2 ->dtim = |\.dtim =
+
+# A reader of that period in a power save build (CONFIG_LPS_CHK_BY_TP with
+# LPS_BCN_CNT_MONITOR): the beacons expected in two seconds, from the beacon
+# interval and the DTIM period. With the period 0 from a join until a beacon
+# is judged this link's, that count is not known yet at each join: the reader
+# says so with 0, ahead of the error line and the warning it keeps for a
+# count that comes out 0 from a period it does know, and its caller makes the
+# beacon-count test only on a count that is not 0.
+rule the expected beacon count is not known while the link's DTIM period is not: the reader answers 0 with no error line and no warning, and its caller tests no count of 0
+in core/rtw_cmd.c _bcn_cnt_expected
+guard if \(dtim == 0\) => return 0; before RTW_ERR\(FUNC_ADPT_FMT" bcn_cnt == 0\\n", FUNC_ADPT_ARG\(adapter\)\);
+guard if \(dtim == 0\) => return 0; before rtw_warn_on\(1\);
+count 1 rtw_warn_on\(
+in core/rtw_cmd.c _lps_chk_by_tp
+guard if \(bcn_cnt && \(rx_bcn_cnt < bcn_cnt\)\) \{ => pwrpriv->lps_chk_cnt = 2;
+count 1 pwrpriv->lps_chk_cnt = 2;

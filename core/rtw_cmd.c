@@ -3541,6 +3541,14 @@ static u8 _bcn_cnt_expected(struct sta_info *psta)
 	u8 dtim = rtw_get_bcn_dtim_period(adapter);
 	u8 bcn_cnt = 0;
 
+	/*
+	 * The DTIM period is 0 from a join until a beacon is judged this
+	 * link's: the count is not known yet, at every join. That is no
+	 * error; the caller makes no beacon-count test on 0.
+	 */
+	if (dtim == 0)
+		return 0;
+
 	if ((pmlmeinfo->bcn_interval !=0) && (dtim != 0))
 		bcn_cnt = 2000 / pmlmeinfo->bcn_interval / dtim * 4 / 5; /*2s*/
 	if (0)

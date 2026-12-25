@@ -6155,6 +6155,18 @@ void rtw_mi_resume_process_normal(_adapter *padapter)
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		iface = dvobj->padapters[i];
 		if ((iface) && rtw_is_adapter_up(iface)) {
+			/*
+			 * An interface whose own netdev is down was loaded by
+			 * the resume for another netdev of the device (its
+			 * monitor vif, another interface). Its close ended its
+			 * link and left the chip in station mode with the
+			 * beacon function off: it gets no roam and no mode
+			 * command, which would put the chip in AP mode under
+			 * an AP interface that is down.
+			 */
+			if (!(rtw_os_mon_ifaces_up(iface) & RTW_MON_FCSFAIL_IF))
+				continue;
+
 			pmlmepriv = &iface->mlmepriv;
 
 			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {
@@ -6185,6 +6197,40 @@ static bool rtw_dev_netdev_runs(struct dvobj_priv *dvobj)
 	}
 
 	return false;
+}
+
+/*
+ * After a resume's open for a device whose main interface is down: every
+ * interface the open loaded gets what the kernel's state of its own netdev
+ * asks for. One that is down goes back to what its close had left before the
+ * suspend: the closed marks, carrier off, queue stopped. One that runs gets
+ * its carrier and queue, as rtw_mi_netif_caron_qstart() gives them. An
+ * interface that is not loaded was not touched by the open and is not here.
+ */
+static void rtw_resume_netdevs_settle(struct dvobj_priv *dvobj)
+{
+	struct net_device *ndev;
+	_adapter *iface;
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = dvobj->padapters[i];
+		if (!iface || !iface->pnetdev || !iface->bup)
+			continue;
+		ndev = iface->pnetdev;
+
+		if (!(rtw_os_mon_ifaces_up(iface) & RTW_MON_FCSFAIL_IF)) {
+			rtw_netdev_mark_closed(iface);
+			rtw_netif_carrier_off(ndev);
+			rtw_netif_stop_queue(ndev);
+			continue;
+		}
+
+		if (rtw_is_adapter_up(iface)) {
+			rtw_netif_carrier_on(ndev);
+			rtw_netif_start_queue(ndev);
+		}
+	}
 }
 
 int rtw_resume_process_normal(_adapter *padapter)
@@ -6247,6 +6293,14 @@ int rtw_resume_process_normal(_adapter *padapter)
 
 	RTW_INFO("bkeepfwalive(%x)\n", pwrpriv->bkeepfwalive);
 	if (pm_netdev_open(pnetdev, _TRUE) != 0) {
+		/*
+		 * The open marks the interface up before the bring-up that
+		 * failed, and its error path keeps that mark. On an interface
+		 * the kernel has down the marks go back to what its close
+		 * had left: the chip did not come up and nothing is open.
+		 */
+		if (!netif_running(pnetdev))
+			rtw_netdev_mark_closed(padapter);
 		ret = -1;
 		pdbgpriv->dbg_resume_error_cnt++;
 		goto exit;
@@ -6261,14 +6315,11 @@ int rtw_resume_process_normal(_adapter *padapter)
 		 * the interface went down (a close does not unload the
 		 * chip), or another interface. The open above is what brings
 		 * the chip back for it, and it also marked this interface
-		 * open. Those marks go back to what its close had left
-		 * before the suspend; the other interfaces get their carrier
-		 * and queue.
+		 * open, as it did a second interface that was not loaded,
+		 * running or not. Each interface is settled by the kernel's
+		 * state of its own netdev.
 		 */
-		rtw_netdev_mark_closed(padapter);
-		rtw_netif_carrier_off(pnetdev);
-		rtw_netif_stop_queue(pnetdev);
-		rtw_mi_buddy_netif_caron_qstart(padapter);
+		rtw_resume_netdevs_settle(psdpriv);
 	}
 
 	if (padapter->pid[1] != 0) {

@@ -16,7 +16,12 @@
 # bring-up runs, as it always did; an interface that is itself down then
 # gets back the marks its close had left before the suspend (the close and
 # the resume set them by one function), its carrier off and its queue
-# stopped (tools/resume-down-test).
+# stopped (tools/resume-down-test). That holds for every interface the open
+# loaded, not for the main one alone: in a build with a second interface the
+# open of the primary also opens a second interface that was not loaded,
+# running or not, so each interface is settled by the kernel's state of its
+# own netdev (its own, not its monitor vif's: a vif that runs does not make
+# the interface under it run).
 
 rule a system resume brings up only a device the kernel has a netdev up on: one with every netdev down stays unloaded, as after probe
 in os_dep/linux/os_intfs.c rtw_resume_process_normal
@@ -24,17 +29,40 @@ guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit
 guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_netif_caron_qstart\(padapter\);
 guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_resume_process_normal\(padapter\);
 order rtw_clr_surprise_removed\(padapter\); => if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{
-count 1 netif_running\(
+count 2 netif_running\(
 count 1 rtw_dev_netdev_runs\(
 
 rule an interface that is down at a resume that brings the chip up for another netdev is left closed: its marks, carrier and queue as its close left them
 in os_dep/linux/os_intfs.c rtw_resume_process_normal
 guard if \(netif_running\(pnetdev\)\) \{ => rtw_mi_netif_caron_qstart\(padapter\);
 count 1 ^rtw_mi_netif_caron_qstart\(padapter\);$
-order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(netif_running\(pnetdev\)\) \{ => rtw_netdev_mark_closed\(padapter\); => rtw_netif_carrier_off\(pnetdev\); => rtw_netif_stop_queue\(pnetdev\); => rtw_mi_buddy_netif_caron_qstart\(padapter\); => rtw_mi_resume_process_normal\(padapter\);
+order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(!netif_running\(pnetdev\)\) => rtw_netdev_mark_closed\(padapter\); => if \(netif_running\(pnetdev\)\) \{ => rtw_mi_netif_caron_qstart\(padapter\); => rtw_resume_netdevs_settle\(psdpriv\); => rtw_mi_resume_process_normal\(padapter\);
 count 1 ^rtw_netdev_mark_closed\(padapter\);$
+count 1 ^rtw_resume_netdevs_settle\(psdpriv\);$
 never net_closed =
 never netif_up =
+never rtw_mi_buddy_netif_caron_qstart\(|rtw_netif_carrier_on\(|rtw_netif_start_queue\(|rtw_netif_wake_queue\(
+in os_dep/linux/os_intfs.c rtw_resume_netdevs_settle
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) \{ => rtw_netdev_mark_closed\(iface\); => rtw_netif_carrier_off\(ndev\); => rtw_netif_stop_queue\(ndev\); => continue; before rtw_netif_carrier_on\(ndev\);
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) \{ => rtw_netdev_mark_closed\(iface\); => rtw_netif_carrier_off\(ndev\); => rtw_netif_stop_queue\(ndev\); => continue; before rtw_netif_start_queue\(ndev\);
+guard if \(rtw_is_adapter_up\(iface\)\) \{ => rtw_netif_carrier_on\(ndev\); => rtw_netif_start_queue\(ndev\);
+count 1 rtw_netif_carrier_on\(
+count 1 rtw_netif_start_queue\(
+count 1 ^rtw_netdev_mark_closed\(iface\);$
+guard if \(!iface \|\| !iface->pnetdev \|\| !iface->bup\) => continue; before rtw_netdev_mark_closed\(iface\);
+never net_closed =
+never netif_up =
+
+# The open marks the interface up at its entry, ahead of the bring-up, and
+# its error path takes the adapter's loaded flag, the carrier and the queue
+# back, not that mark. A resume whose open failed for an interface the kernel
+# has down would leave it marked up with no chip under it; the readers of the
+# mark (the monitor vif's open, the per-interface open of the power paths)
+# would act on an interface that is not there.
+rule a resume whose open failed leaves an interface the kernel has down marked closed, ahead of its leave
+in os_dep/linux/os_intfs.c rtw_resume_process_normal
+guard if \(!netif_running\(pnetdev\)\) => rtw_netdev_mark_closed\(padapter\);
+order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(!netif_running\(pnetdev\)\) => pdbgpriv->dbg_resume_error_cnt\+\+; => if \(netif_running\(pnetdev\)\) \{
 
 rule a close and the resume mark an interface closed by one function
 in os_dep/linux/os_intfs.c netdev_close
@@ -52,3 +80,43 @@ rule a device runs when any of its interfaces or a monitor vif of one runs
 in os_dep/linux/os_intfs.c rtw_dev_netdev_runs
 guard if \(dvobj->padapters\[i\] && rtw_os_mon_ifaces_up\(dvobj->padapters\[i\]\)\) => return true;
 count 1 ^return false;$
+
+# The per-interface step that follows the open (rtw_mi_resume_process_normal(),
+# one caller: the resume) walks every loaded interface, so it also reaches a
+# down interface the open loaded for another netdev. It runs for none whose
+# own netdev is down (its own, not its monitor vif's). The close of such an
+# interface ended its link and, through the disconnect command, turned the
+# beacon function off and left the chip in station mode; the step's mode
+# command for an AP or mesh interface (rtw_ap_restore_network(), ahead of its
+# test for a running BSS) would put the chip in AP mode under an interface
+# that is down, where it was not before the suspend.
+rule the resume's per-interface step runs for no interface whose own netdev is down: no roam, no mode command
+in os_dep/linux/os_intfs.c rtw_mi_resume_process_normal
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) => continue; before rtw_roaming\(iface, NULL\);
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) => continue; before rtw_ap_restore_network\(iface\);
+count 1 rtw_ap_restore_network\(
+
+# Under that skip, what keeps the step from starting a link on an interface
+# that held none at the suspend. A station roams only with a roam count above
+# 0, and the suspend sets that count only for a station that is linked; a
+# close ends the link (rtw_indicate_disconnect(), which clears the linked
+# state) before the interface is down, and nothing in the suspend or the
+# resume sets it. An AP or mesh interface gets a BSS only where one ran
+# (ap-restore.rules), and a close ends that the same way.
+rule the resume's per-interface step starts no link on an interface that held none at the suspend: a roam needs the count the suspend sets for a linked station alone, and a close ends the link first
+in os_dep/linux/os_intfs.c rtw_suspend_free_assoc_resource
+count 1 rtw_set_to_roam\(
+count 2 check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)[ \t]*&& check_fwstate\(pmlmepriv, _FW_LINKED\)
+in os_dep/linux/os_intfs.c rtw_mi_resume_process_normal
+count 1 rtw_roaming\(
+need ^if \(rtw_chk_roam_flags\(iface, RTW_ROAM_ON_RESUME\)\)$
+never rtw_set_to_roam\(|rtw_do_join\(|rtw_startbss_cmd\(|set_fwstate\(
+in core/rtw_mlme.c _rtw_roaming
+need ^if \(0 < rtw_to_roam\(padapter\)\) \{$
+count 1 rtw_do_join\(
+in os_dep/linux/os_intfs.c netdev_close
+order rtw_netdev_mark_closed\(padapter\); => rtw_indicate_disconnect\(padapter, 0, _FALSE\); => rtw_free_assoc_resources_cmd\(padapter, _TRUE, RTW_CMDF_WAIT_ACK\);
+in os_dep/linux/os_intfs.c rtw_resume_process_normal
+never rtw_set_to_roam\(|set_fwstate\(
+in os_dep/linux/os_intfs.c rtw_reset_drv_sw
+never rtw_set_to_roam\(|set_fwstate\(

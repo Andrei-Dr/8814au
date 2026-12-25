@@ -6439,11 +6439,11 @@ perl s/\tif \(!rtw_dev_netdev_runs\(psdpriv\)\) \{/\tif (!netif_running(pnetdev)
 
 mutant regression 3344 (resume-down.rules): a down interface the resume opened for the chip stays marked open
 file os_dep/linux/os_intfs.c
-perl s/\t\trtw_netdev_mark_closed\(padapter\);\n(\t\trtw_netif_carrier_off\(pnetdev\);)/$1/
+perl s/\t\t\trtw_netdev_mark_closed\(iface\);\n(\t\t\trtw_netif_carrier_off\(ndev\);)/$1/
 
 mutant regression 3345 (resume-down.rules): the carrier and queue of a down interface come on at the resume
 file os_dep/linux/os_intfs.c
-perl s/(\t\trtw_netif_stop_queue\(pnetdev\);\n)\t\trtw_mi_buddy_netif_caron_qstart\(padapter\);/$1\t\trtw_mi_netif_caron_qstart(padapter);/
+perl s/\t\trtw_resume_netdevs_settle\(psdpriv\);/\t\trtw_resume_netdevs_settle(psdpriv);\n\t\trtw_mi_netif_caron_qstart(padapter);/
 
 mutant regression 3346 (resume-down.rules): a close no longer marks the interface closed
 file os_dep/linux/os_intfs.c
@@ -6620,3 +6620,47 @@ perl s/return lps_built && leisure_ps && requested && station;/return lps_built 
 mutant regression 3486 (power-save.rules): power save is said to run in a module loaded with power save off
 file include/rtw_ps_state.h
 perl s/return lps_built && leisure_ps && requested && station;/return lps_built && requested && station;/
+
+mutant regression 3541 (resume-down.rules): a resume whose open failed leaves a down interface marked up
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!netif_running\(pnetdev\)\)\n\t\t\trtw_netdev_mark_closed\(padapter\);\n//
+
+mutant regression 3542 (resume-down.rules): a failed open at a resume marks a running interface closed
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!netif_running\(pnetdev\)\)\n(\t\t\trtw_netdev_mark_closed\(padapter\);\n\t\tret = -1;)/$1/
+
+mutant regression 3543 (beacon-link.rules): a DTIM period that is not known yet is an error line and a warning on every call again
+file core/rtw_cmd.c
+perl s/\tif \(dtim == 0\)\n\t\treturn 0;\n\n//
+
+mutant regression 3544 (beacon-link.rules): the caller makes the beacon-count test on a count that is not known
+file core/rtw_cmd.c
+perl s/\t\tif \(bcn_cnt && \(rx_bcn_cnt < bcn_cnt\)\) \{/\t\tif (rx_bcn_cnt < bcn_cnt) {/
+
+mutant regression 3545 (resume-down.rules): the resume settles the primary alone: a down second interface gets its carrier and its queue
+file os_dep/linux/os_intfs.c
+perl s/\t\trtw_resume_netdevs_settle\(psdpriv\);/\t\trtw_netdev_mark_closed(padapter);\n\t\trtw_netif_carrier_off(pnetdev);\n\t\trtw_netif_stop_queue(pnetdev);\n\t\trtw_mi_buddy_netif_caron_qstart(padapter);/
+
+mutant regression 3546 (resume-down.rules): a monitor vif that runs makes the down interface under it count as running: it stays marked open
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) \{/\t\tif (!rtw_os_mon_ifaces_up(iface)) {/
+
+mutant regression 3547 (resume-down.rules): the resume marks an interface closed that the open did not load
+file os_dep/linux/os_intfs.c
+perl s/\t\tif \(!iface \|\| !iface->pnetdev \|\| !iface->bup\)/\t\tif (!iface || !iface->pnetdev)/
+
+mutant regression 3548 (resume-down.rules): the suspend sets the roam count for a station that holds no link: the resume roams on an interface that was closed
+file os_dep/linux/os_intfs.c
+perl s/(\tif \(rtw_chk_roam_flags\(padapter, RTW_ROAM_ON_RESUME\)\) \{\n\t\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n)\t\t\t&& check_fwstate\(pmlmepriv, _FW_LINKED\)\n/$1/
+
+mutant regression 3549 (resume-down.rules): a roam joins with no roam count
+file core/rtw_mlme.c
+perl s/\tif \(0 < rtw_to_roam\(padapter\)\) \{\n(\t\tRTW_INFO\("roaming from)/\tif (1) {\n$1/
+
+mutant regression 3550 (resume-down.rules): the per-interface step runs on a down interface again: an AP interface that is down gets the mode command
+file os_dep/linux/os_intfs.c
+perl s/\t\t\tif \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\)\n\t\t\t\tcontinue;\n\n//
+
+mutant regression 3551 (resume-down.rules): a monitor vif that runs makes the down interface under it count as running for the per-interface step
+file os_dep/linux/os_intfs.c
+perl s/\t\t\tif \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\)\n\t\t\t\tcontinue;/\t\t\tif (!rtw_os_mon_ifaces_up(iface))\n\t\t\t\tcontinue;/
