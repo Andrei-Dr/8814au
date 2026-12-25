@@ -624,7 +624,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "host",
-      "doc": "registrations of a peer none of whose frames was measured yet: it starts at level 0, not at the level of its signal"
+      "doc": "registrations of a peer none of whose frames was measured yet: it starts at level 1, not at the level of its signal"
     },
     {
       "name": "h2c_sent",

@@ -219,7 +219,7 @@ RTW_STAT(tx_report_requests, counter, device, events, firmware, tx_rpt_requests)
 RTW_STAT(tx_report_timeouts, counter, device, events, firmware, tx_rpt_timeouts)	/* of those, the ones whose reports did not all come */
 
 /* the start of the firmware's rate adaptation for a peer (rtw_phydm_ra_registed()) */
-RTW_STAT(ra_reg_rssi_unknown, counter, device, events, host, ATOMIC_READ(&GET_HAL_DATA(self)->ra_reg_rssi_unknown))	/* registrations of a peer none of whose frames was measured yet: it starts at level 0, not at the level of its signal */
+RTW_STAT(ra_reg_rssi_unknown, counter, device, events, host, ATOMIC_READ(&GET_HAL_DATA(self)->ra_reg_rssi_unknown))	/* registrations of a peer none of whose frames was measured yet: it starts at level 1, not at the level of its signal */
 /*
  * The firmware commands (H2C) of the device since it was probed: every one
  * the driver hands the firmware's mailbox (rate masks, RSSI, media status,
