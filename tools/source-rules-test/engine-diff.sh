@@ -13,7 +13,7 @@
 #   sh engine-diff.sh <engine>
 #
 # The last line: "engine-diff: N of N edits print the same bytes (seed S)";
-# each edit whose bytes differ is listed with its overlay kept.
+# each edit whose bytes differ is a FAIL line, with its overlay kept.
 set -u
 cd "$(dirname "$0")" || exit 2
 eng=${1:?usage: engine-diff.sh <engine>}
@@ -125,14 +125,15 @@ if cmp -s "$o/awk.out" "$o/c.out"; then
 	tail -1 "$o/awk.out" | grep -qx "exit 0" && echo "same $i" || echo "same $i fails"
 	rm -rf "$o"
 else
-	echo "DIFF $i $file $op $a-$b${c:+ $c-$d} (overlay kept: $o)"
+	echo "FAIL engine-diff: edit $i, $file $op $a-$b${c:+ $c-$d}: the engine does not print what rules.awk prints (overlay kept: $o)"
 fi
 EOF
 tr '\n' '\0' <"$w/edits" | xargs -0 -n 1 -P "$jobs" sh "$w/one.sh" "$w" "$eng" >"$w/results"
 same=$(grep -c '^same ' "$w/results")
 total=$(wc -l <"$w/edits" | tr -d ' ')
 if [ "$same" != "$total" ] || [ "$total" != "$n" ]; then
-	grep '^DIFF ' "$w/results"
+	grep '^FAIL ' "$w/results"
+	[ "$total" = "$n" ] || echo "FAIL engine-diff: $total edits made, not $n"
 	trap - EXIT
 	echo "engine-diff: $same of $n edits print the same bytes (seed $seed; $total made; work kept in $w)"
 	exit 1

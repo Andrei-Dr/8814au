@@ -172,7 +172,11 @@ static int bracket(const unsigned char **pp, int strict, unsigned char set[256],
 
 			while (q[len] && q[len] != ':')
 				len++;
-			if (q[len] == ':' && q[len + 1] == ']' && inclass((const char *)q, len, 'a') >= 0) {
+			if (q[len] == ':' && q[len + 1] == ']') {
+				if (inclass((const char *)q, len, 'a') < 0) {
+					*why = "a class name awk does not know";
+					return -1;
+				}
 				for (i = 1; i <= 255; i++)
 					if (inclass((const char *)q, len, i) == 1) {
 						if (i == '\\')

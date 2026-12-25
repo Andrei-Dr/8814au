@@ -105,13 +105,13 @@ mv_watch() {
 
 mv_init() {
 	if [ -z "${MV_FAIL:-}" ]; then
-		echo "mutant-verdict: the runner declares no failure-line shape (MV_FAIL)"
+		printf '%s\n' "mutant-verdict: the runner declares no failure-line shape (MV_FAIL)"
 		exit 2
 	fi
 	mv_limit=${MV_LIMIT:-600}
 	case $mv_limit in
 	'' | 0* | *[!0-9]*)
-		echo "mutant-verdict: MV_LIMIT is not a positive number of seconds: $mv_limit"
+		printf '%s\n' "mutant-verdict: MV_LIMIT is not a positive number of seconds: $mv_limit"
 		exit 2
 		;;
 	esac
@@ -138,12 +138,12 @@ mv_keep() {
 	mv_total=$((mv_total + 1))
 	mv_kept=$mv_logs/$mv_total.log
 	{
-		echo "mutant $1"
-		echo "$2"
+		printf '%s\n' "mutant $1"
+		printf '%s\n' "$2"
 		shift 2
 		for mv_f in "$@"; do
 			[ "$mv_f" != --run ] && [ -f "$mv_f" ] || continue
-			echo "== $(basename "$mv_f")"
+			printf '%s\n' "== $(basename "$mv_f")"
 			cat "$mv_f"
 		done
 	} > "$mv_kept"
@@ -156,7 +156,7 @@ mv_judge() {
 	mv_late && mv_to=" (after the time limit)"
 	mv_keep "$mv_n" "exit $mv_rc$mv_to" "$@"
 	if [ -z "$mv_to" ] && [ "$mv_rc" = 0 ]; then
-		echo "SURVIVED $mv_n"
+		printf '%s\n' "SURVIVED $mv_n"
 		mv_survived=$((mv_survived + 1))
 		return
 	fi
@@ -182,13 +182,13 @@ mv_judge() {
 		done
 	fi
 	if [ -n "$mv_line" ]; then
-		echo "killed   $mv_n :: $mv_line$mv_to"
+		printf '%s\n' "killed   $mv_n :: $mv_line$mv_to"
 		mv_killed=$((mv_killed + 1))
 	elif [ -n "$mv_to" ]; then
-		echo "TIMEOUT  $mv_n (no failure line when the limit of $mv_limit s ended the run; log: $mv_kept)"
+		printf '%s\n' "TIMEOUT  $mv_n (no failure line when the limit of $mv_limit s ended the run; log: $mv_kept)"
 		mv_timedout=$((mv_timedout + 1))
 	else
-		echo "ABORTED  $mv_n (exit $mv_rc, no failure line; log: $mv_kept)"
+		printf '%s\n' "ABORTED  $mv_n (exit $mv_rc, no failure line; log: $mv_kept)"
 		mv_aborted=$((mv_aborted + 1))
 	fi
 }
@@ -198,12 +198,12 @@ mv_abort() {
 	shift 2
 	if mv_late; then
 		mv_keep "$mv_n" "aborted: $mv_why (after the time limit)" "$@"
-		echo "TIMEOUT  $mv_n ($mv_why when the limit of $mv_limit s ended the run; log: $mv_kept)"
+		printf '%s\n' "TIMEOUT  $mv_n ($mv_why when the limit of $mv_limit s ended the run; log: $mv_kept)"
 		mv_timedout=$((mv_timedout + 1))
 		return
 	fi
 	mv_keep "$mv_n" "aborted: $mv_why" "$@"
-	echo "ABORTED  $mv_n ($mv_why; log: $mv_kept)"
+	printf '%s\n' "ABORTED  $mv_n ($mv_why; log: $mv_kept)"
 	mv_aborted=$((mv_aborted + 1))
 }
 
@@ -293,7 +293,7 @@ mv_summary() {
 	rm -f "$mv_logs/.mark" "$mv_logs/.watchdog" "$mv_logs/.timedout"
 	mv_tail=
 	[ "$mv_timedout" -eq 0 ] || mv_tail=", $mv_timedout timed out"
-	echo "mutant logs: $mv_logs"
-	echo "$mv_killed of $mv_total mutants killed, $mv_survived survived, $mv_aborted aborted$mv_tail${1:-}"
+	printf '%s\n' "mutant logs: $mv_logs"
+	printf '%s\n' "$mv_killed of $mv_total mutants killed, $mv_survived survived, $mv_aborted aborted$mv_tail${1:-}"
 	[ "$mv_total" -gt 0 ] && [ "$mv_survived" -eq 0 ] && [ "$mv_aborted" -eq 0 ] && [ "$mv_timedout" -eq 0 ]
 }

@@ -31,6 +31,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -4056,6 +4059,13 @@ static pid_t spawn(int k, int from, int jobs, int n, char **lines, pid_t parent)
 		fprintf(stderr, "rules: fork: %s\n", strerror(errno));
 	if (pid)
 		return pid;
+#ifdef __linux__
+	/* a worker's own fault is caught, its log named and the worker started
+	 * again (own_fault()): its core dump serves nothing, and where cores go
+	 * to a program (a "|" core_pattern) each one costs about a second, with
+	 * at most core_pipe_limit at once for the whole system */
+	prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+#endif
 	{
 		FILE *rf = fopen(cat(m_work, "/rows.", istr(k), NULL), "a");
 		int ok = rf != NULL;

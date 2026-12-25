@@ -25,7 +25,7 @@ static const char *const pats[] = {
 	"[]a]", "[^]a]", "[a-]", "[-a]", "[]-a]", "[[:alpha:]_]", "[^[:alnum:]_]",
 	"[[:digit:][:space:]]", "[[:upper:]]", "[[:punct:]]", "[\\]]", "[\\t]x",
 	"[a\\-z]", "[\\\\]", "[.]", "[*+?]", "[a-c-]", "[%--]", "[{}]", "[$^]",
-	"[^^]", "[[]", "[a[]", "[\\101]",
+	"[^^]", "[[]", "[a[]", "[\\101]", "[\\^]", "x[\\^]",
 	/* intervals, and braces that are no interval */
 	"a{2}", "a{2,}", "a{1,3}", "^a{0}b", "(ab){2}", "x{", "a}", "{", "}",
 	"x{a}", "a{2}{",
@@ -94,6 +94,13 @@ static const struct {
 	{ "x[0-9a-c-e]", 0, "a range that starts where the range before it ends" },
 	{ "[z-a]", 0, "a range whose end comes before its start" },
 	{ "[^9-0]", 0, "a range whose end comes before its start" },
+	/* a class name awk does not know (gawk refuses it, the one-true-awk
+	 * warns and reads its characters), a collating element, an escaped NUL */
+	{ "[[:up:]]", 0, "a class name awk does not know" },
+	{ "x[[:alphanum:]_]", 0, "a class name awk does not know" },
+	{ "[[.a.]]", 0, "a collating element or equivalence class" },
+	{ "[[=a=]]", 0, "a collating element or equivalence class" },
+	{ "a\\0", 0, "an escape of the NUL byte" },
 	/* strict: the escapes another dialect reads as an operator */
 	{ "\\b", 1, NULL }, { "\\B", 1, NULL }, { "\\d", 1, NULL }, { "\\D", 1, NULL },
 	{ "\\s", 1, NULL }, { "\\S", 1, NULL }, { "\\w", 1, NULL }, { "\\W", 1, NULL },
@@ -201,7 +208,7 @@ static int pairs(void)
 		regex_t rx;
 
 		if (compile(pats[i], &rx) < 0) {
-			fprintf(stderr, "rx: /%s/ does not translate\n", pats[i]);
+			fprintf(stderr, "FAIL rx: /%s/ does not translate\n", pats[i]);
 			return 1;
 		}
 		for (size_t j = 0; j < N(subs); j++)
