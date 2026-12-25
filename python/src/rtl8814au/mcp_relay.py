@@ -38,6 +38,7 @@ import subprocess
 import sys
 import time
 
+from . import _jsonline
 from .errors import Rtl8814auError
 from .ops import DEFAULT_TIMEOUT_MS, bind_call, error_envelope
 from .serve import encode    # the line's encoding of captured bytes (a pcap's frames, sent to the endpoint)
@@ -70,6 +71,9 @@ UNTAKEN = ('the radio host\'s answer to %s could not be taken here (%s): the ses
 # short distinct strings), not the 24 times plus unbounded nesting a line of containers would.
 MAX_LINE_BYTES = 24 << 20
 MAX_LINE_CONTAINERS = 1 << 18       # an honest line holds a few per frame row: at most about 6000 rows a line
+# A line nested deeper than MAX_LINE_DEPTH is not decoded either, decided on its bytes (_jsonline has the
+# reason for the number): the decoder's own RecursionError comes at a depth each interpreter sets for itself.
+MAX_LINE_DEPTH = _jsonline.MAX_DEPTH
 SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
         'same rtl8814au on both hosts')
 
@@ -200,12 +204,13 @@ def call_files(m, op, params):
     refuses before its op runs (an argument or option that does not pass) takes no step at all."""
     from ._capture import session
     try:
-        wire = json.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
-                                     default=encode))
+        wire = _jsonline.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
+                                          default=encode), MAX_LINE_DEPTH)
         bound, checked = bind_call(m, op, m.methods[op], wire['args'], **wire['opts'])
     except Rtl8814auError as e:
         return session.CaptureFiles(barred='it answers %s: %s' % (e.code, session.quoted(e.message, 80)))
-    except (TypeError, ValueError, RecursionError):     # the line cannot carry them: never sent to the radio host
+    # the line cannot carry them (too deep for its bound, or for the encoder's own limit): never sent to the radio host
+    except (TypeError, ValueError, RecursionError):
         return session.CaptureFiles(barred='its arguments do not cross the line')
     dry = wire['opts']['dry_run']       # a bool here: a dry run takes no step but the pcap read
     if op == 'monitor.capture':
@@ -355,12 +360,12 @@ class Session(object):
                 self._scan = 0
                 if line.count(b'[') + line.count(b'{') > MAX_LINE_CONTAINERS:
                     raise Malformed('more than %d objects and arrays' % MAX_LINE_CONTAINERS)
+                if _jsonline.deeper_than(line, MAX_LINE_DEPTH):
+                    raise Malformed('nested deeper than %d arrays and objects' % MAX_LINE_DEPTH)
                 try:
                     return json.loads(line.decode('utf-8'))
                 except (UnicodeDecodeError, ValueError):
-                    return None
-                except RecursionError:
-                    raise Malformed('nested deeper than this host decodes')
+                    return None         # a line that is not JSON (stray output of the far side) is passed over
             self._scan = len(self._buf)     # the next look starts where this one ended
             if len(self._buf) > MAX_LINE_BYTES:
                 raise Overlong('a line longer than %d bytes' % MAX_LINE_BYTES)

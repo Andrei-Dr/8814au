@@ -30,7 +30,7 @@ import re
 import sys
 from urllib.parse import unquote_plus
 
-from . import __version__, export, meta, skill
+from . import __version__, _jsonline, export, meta, skill
 from .ops import DEFAULT_TIMEOUT_MS
 
 PROFILES = ('core', 'full')
@@ -404,7 +404,7 @@ class Server(object):
                 if not line.strip():
                     continue
                 try:
-                    msg = json.loads(line.decode('utf-8'))
+                    msg = _jsonline.loads(line)
                 except (UnicodeDecodeError, ValueError) as e:
                     reply = self._error(None, PARSE_ERROR, 'parse error: %s' % e)
                 else:

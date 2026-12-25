@@ -29,7 +29,7 @@ import json
 import os
 import sys
 
-from . import __url__, __version__, export, manifest
+from . import __url__, __version__, _jsonline, export, manifest
 from .errors import Rtl8814auError
 from .ops import DEFAULT_TIMEOUT_MS, error_envelope
 
@@ -135,7 +135,7 @@ def _op_args(m, method, argv):
                 opts['allow'].append(v)
             elif a == '--args':
                 try:
-                    args = json.loads(v)
+                    args = _jsonline.loads(v)
                 except ValueError as e:
                     raise Usage('--args is not JSON: %s' % e)
                 if not isinstance(args, dict):

@@ -432,9 +432,15 @@ for line in sys.stdin.buffer:
 ''' % SRC
 
 
-@pytest.mark.parametrize('line', [b'[' * 100000, b'[' + b'{},' * 300000 + b'{}]',
-                                  b'{"jsonrpc":"2.0","id":ID,"result":{"ok":true,"result":{"$harvest":"sample",'
-                                  b'"frames":[]},"warnings":[]}}'])
+WRONG_SHAPE = (b'{"jsonrpc":"2.0","id":ID,"result":{"ok":true,"result":{"$harvest":"sample","frames":[]},'
+               b'"warnings":[]}}')
+
+
+# 50000 deep is where 3.15's decoder still answers JSONDecodeError (no RecursionError) for an open line; a stray
+# line that is not JSON ahead of the answer is passed over, and the answer after it is judged
+@pytest.mark.parametrize('line', [b'[' * 100000, b'[' * 50000, b'[' + b'{},' * 300000 + b'{}]', WRONG_SHAPE,
+                                  b'stray [[ text, not JSON\n' + WRONG_SHAPE],
+                         ids=['open-100000', 'open-50000', 'containers', 'wrong-shape', 'stray-then-wrong-shape'])
 def test_a_line_nested_too_deep_too_many_containers_or_of_the_wrong_shape_drops_the_session(tmp_path, monkeypatch,
                                                                                             line):
     (tmp_path / 'line').write_bytes(line)
@@ -453,6 +459,26 @@ def test_a_line_nested_too_deep_too_many_containers_or_of_the_wrong_shape_drops_
     assert env['ok'] is False and not kept
     assert env['error']['code'] == ('permission' if b'$harvest' in line else 'unavailable'), env
     assert took < 3                 # at once, not at the call's deadline
+
+
+@pytest.mark.parametrize('past', [0, 1], ids=['at-bound', 'bound+1'])
+def test_an_answer_one_past_the_depth_bound_is_malformed_and_one_at_it_is_decoded(tmp_path, monkeypatch, past):
+    # the answer's envelope is one level: the line is k + 1 deep
+    k = mcp_relay.MAX_LINE_DEPTH - 1 + past
+    (tmp_path / 'line').write_bytes(b'{"jsonrpc":"2.0","id":ID,"result":%s}' % (b'[' * k + b']' * k))
+    monkeypatch.setenv('RELAY_TEST_LINE', str(tmp_path / 'line'))
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', LINE])
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('monitor.sample', {'ifname': 'wlan0'}, timeout_ms=5000)
+        took = time.monotonic() - t0
+        kept = caller.session is not None
+    finally:
+        caller.close(1)
+    assert env['ok'] is False and not kept and took < 3
+    deep = k + 1 > mcp_relay.MAX_LINE_DEPTH
+    assert (('nested deeper than %d' % mcp_relay.MAX_LINE_DEPTH) in env['error']['message']) is deep, env
 
 
 def test_the_line_bound_is_the_largest_honest_line_with_a_margin_not_a_multiple_of_it():

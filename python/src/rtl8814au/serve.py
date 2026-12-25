@@ -36,7 +36,7 @@ import select
 import sys
 import time
 
-from . import __version__
+from . import __version__, _jsonline
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 # The keyword options of ops.Caller.call, by the names it takes them under.
@@ -237,7 +237,7 @@ class Endpoint(object):
                 if not line:
                     raise BrokenPipeError('the relay ended before it answered the file step %s' % do)
                 try:
-                    msg = json.loads(line.decode('utf-8'))
+                    msg = _jsonline.loads(line)
                 except (UnicodeDecodeError, ValueError):
                     continue
                 # a line that is not this step's answer is passed over, not an error: when an interrupt ends the
@@ -260,7 +260,7 @@ class Endpoint(object):
         """The answer to one line, or None (a notification)."""
         self._deadline = self._deadline_of(None)
         try:
-            msg = json.loads(line.decode('utf-8'))
+            msg = _jsonline.loads(line)
         except (UnicodeDecodeError, ValueError) as e:
             return self._error(None, PARSE_ERROR, 'parse error: %s' % e)
         if not isinstance(msg, dict):

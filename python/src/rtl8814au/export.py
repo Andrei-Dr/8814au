@@ -3,7 +3,7 @@
 """Tool definitions for LLM harnesses, straight from the catalog: one tool per op, schemas inlined."""
 import copy
 
-from . import _schema
+from . import _jsonline, _schema
 from .errors import Rtl8814auError
 from .ops import DEFAULT_TIMEOUT_MS, GUARDED, REGISTRY, error_envelope
 
@@ -94,7 +94,6 @@ def dispatch(tool, args, caller, safety=None, names=None):
     agent given the read tools cannot reach a write op by naming its tool. ARGS is the tool input: an object, or
     its JSON text (OpenAI hands function.arguments over as a string). The tool name is looked up in the catalog,
     never reversed from its text; the call options leave the input before the rest goes to the op."""
-    import json
     m = caller.m
 
     def refuse(msg, hint):
@@ -113,7 +112,7 @@ def dispatch(tool, args, caller, safety=None, names=None):
                       'call only the tools you were given')
     if isinstance(args, (str, bytes)):
         try:
-            args = json.loads(args)
+            args = _jsonline.loads(args)
         except ValueError as e:
             return refuse('the tool input is not JSON: %s' % e, 'pass an object of the tool\'s input schema')
     if args is None:

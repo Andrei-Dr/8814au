@@ -16,7 +16,7 @@ import json
 import math
 import re
 
-from . import export
+from . import _jsonline, export
 from .errors import Rtl8814auError
 from .ops import DEFAULT_TIMEOUT_MS, GUARDED, NOT_BUILT, error_envelope
 
@@ -324,8 +324,8 @@ class Meta(object):
         a = args.get('args')
         if isinstance(a, (str, bytes)):
             try:
-                a = json.loads(a)
-            except (ValueError, RecursionError) as e:
+                a = _jsonline.loads(a)
+            except ValueError as e:
                 return self._refuse(DO, 'args is not JSON: %s' % e, 'pass args as an object of the op\'s input')
         if a is None:
             a = {}
