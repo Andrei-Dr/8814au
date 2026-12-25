@@ -6648,3 +6648,11 @@ perl s/\t\tif \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) \{/\t\
 mutant regression 3547 (resume-down.rules): the resume marks an interface closed that the open did not load
 file os_dep/linux/os_intfs.c
 perl s/\t\tif \(!iface \|\| !iface->pnetdev \|\| !iface->bup\)/\t\tif (!iface || !iface->pnetdev)/
+
+mutant regression 3548 (resume-down.rules): the suspend sets the roam count for a station that holds no link: the resume roams on an interface that was closed
+file os_dep/linux/os_intfs.c
+perl s/(\tif \(rtw_chk_roam_flags\(padapter, RTW_ROAM_ON_RESUME\)\) \{\n\t\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\n)\t\t\t&& check_fwstate\(pmlmepriv, _FW_LINKED\)\n/$1/
+
+mutant regression 3549 (resume-down.rules): a roam joins with no roam count
+file core/rtw_mlme.c
+perl s/\tif \(0 < rtw_to_roam\(padapter\)\) \{\n(\t\tRTW_INFO\("roaming from)/\tif (1) {\n$1/
