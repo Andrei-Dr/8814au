@@ -156,14 +156,49 @@ static bool rx_rate_is(u8 rate, u8 bw, u8 kind, u8 mcs, u8 nss, u8 out_bw,
 	struct rtw_tx_rate_info r;
 
 	memset(&r, 0xa5, sizeof(r));
-	if (!rtw_rx_rate_decode(rtw_rx_rate_pack(rate, bw), &r))
+	if (!rtw_rx_rate_decode(rtw_rx_rate_raw(rate, bw), &r))
 		return false;
 	return r.kind == kind && r.mcs == mcs && r.nss == nss && r.bw == out_bw
 	       && !r.sgi && r.legacy == legacy;
 }
 
+/* does the word the receive path keeps for this pair decode to nothing, the output not written? */
+static bool rx_rate_none(u8 rate, u8 bw)
+{
+	struct rtw_tx_rate_info r;
+	u8 untouched[sizeof(r)];
+
+	memset(&r, 0x5a, sizeof(r));
+	memset(untouched, 0x5a, sizeof(untouched));
+	return !rtw_rx_rate_decode(rtw_rx_rate_raw(rate, bw), &r)
+	       && !memcmp(&r, untouched, sizeof(r));
+}
+
 /*
- * A received frame's rate and width, packed as the receive path stores them
+ * The word the receive path made per frame before the check of the pair
+ * moved to the station dump, and its decoder, kept here as the reference:
+ * the dump's answer is the same for every pair.
+ */
+static u16 ref_rx_rate_pack(u8 rate, u8 bw)
+{
+	u8 code = rate & 0x7f;
+
+	if (code > 0x53 || bw > 4)
+		return 0;
+	return 0x8000 | (u16)(bw << 8) | code;
+}
+
+static bool ref_rx_rate_decode(u16 w, struct rtw_tx_rate_info *out)
+{
+	u8 bw = (w >> 8) & 0x7;
+
+	if (!(w & 0x8000))
+		return false;
+	return rtw_tx_rate_decode(w & 0x7f, bw, bw, out);
+}
+
+/*
+ * A received frame's rate and width, kept as the receive path stores them
  * and decoded as the station dump reads them.
  */
 static void test_rx_rate_fixed(void)
@@ -187,18 +222,42 @@ static void test_rx_rate_fixed(void)
 	CHECK(rx_rate_is(0xb5, 2, RTW_TXR_VHT, 9, 1, 2, 0));
 
 	/* no rate, no width known (CHANNEL_WIDTH_MAX: no phy status): nothing kept */
-	CHECK(rtw_rx_rate_pack(0x54, 2) == 0);
-	CHECK(rtw_rx_rate_pack(0x7f, 0) == 0);
-	CHECK(rtw_rx_rate_pack(0x35, 5) == 0);
-	CHECK(rtw_rx_rate_pack(0x35, 7) == 0);
-	CHECK(rtw_rx_rate_pack(0x35, 0xff) == 0);
-	/* and nothing kept decodes to nothing, the output not written */
+	CHECK(rx_rate_none(0x54, 2));
+	CHECK(rx_rate_none(0x7f, 0));
+	CHECK(rx_rate_none(0x35, 5));
+	CHECK(rx_rate_none(0x35, 7));
+	CHECK(rx_rate_none(0x35, 0xff));
+	/* an entry no frame was kept for (the word as the entry is made: 0) decodes to nothing, the output not written */
 	memset(&r, 0x5a, sizeof(r));
 	memset(untouched, 0x5a, sizeof(untouched));
 	CHECK(!rtw_rx_rate_decode(0, &r));
 	CHECK(!memcmp(&r, untouched, sizeof(r)));
 	/* CCK 1M at 20 MHz is a rate, not the empty word */
-	CHECK(rtw_rx_rate_pack(0x00, 0) != 0);
+	CHECK(rtw_rx_rate_raw(0x00, 0) != 0);
+	CHECK(rx_rate_is(0x00, 0, RTW_TXR_LEGACY, 0, 1, 0, 10));
+}
+
+/*
+ * Every word, whether the receive path can make it or not: it decodes to
+ * nothing with the output not written, or to a rate within the tables.
+ */
+static void test_rx_rate_words(void)
+{
+	unsigned int w;
+
+	for (w = 0; w < 0x10000; w++) {
+		struct rtw_tx_rate_info r;
+		u8 untouched[sizeof(r)];
+
+		memset(&r, 0x5a, sizeof(r));
+		memset(untouched, 0x5a, sizeof(untouched));
+		if (!rtw_rx_rate_decode(w, &r)) {
+			CHECK(!memcmp(&r, untouched, sizeof(r)));
+			continue;
+		}
+		CHECK((w >> 8) >= 1 && (w >> 8) <= 5 && (w & 0x7f) <= 0x53);
+		CHECK(r.bw <= 3 && r.nss >= 1 && r.nss <= 4 && !r.sgi);
+	}
 }
 
 /* every rate code against every width: the TX decoder's answer at that width, long GI */
@@ -209,10 +268,22 @@ static void test_rx_rate_all(void)
 	for (rate = 0; rate < 256; rate++)
 		for (bw = 0; bw < 256; bw++) {
 			struct rtw_tx_rate_info got, want;
-			u16 w = rtw_rx_rate_pack(rate, bw);
+			u16 w = rtw_rx_rate_raw(rate, bw);
 			bool kept = (rate & 0x7f) <= 0x53 && bw <= 4;
+			bool ok, ref_ok;
 
-			CHECK((w != 0) == kept);
+			/* one store's worth: both bytes of the pair, as they came */
+			CHECK((w & 0xff) == rate);
+			/* the same answer as the word the receive path used to work out per frame */
+			memset(&got, 0xa5, sizeof(got));
+			memset(&want, 0xa5, sizeof(want));
+			ok = rtw_rx_rate_decode(w, &got);
+			ref_ok = ref_rx_rate_decode(ref_rx_rate_pack(rate, bw), &want);
+			CHECK(ok == ref_ok);
+			CHECK(!memcmp(&got, &want, sizeof(got)));
+
+			CHECK(ok == kept);
+			CHECK(rx_rate_none(rate, bw) == !kept);
 			if (!kept)
 				continue;
 			memset(&got, 0xa5, sizeof(got));
@@ -1750,6 +1821,7 @@ int main(void)
 	test_rate_all();
 	test_rx_rate_fixed();
 	test_rx_rate_all();
+	test_rx_rate_words();
 	test_rate_source();
 	test_txrpt_fixed();
 	test_txrpt_late();

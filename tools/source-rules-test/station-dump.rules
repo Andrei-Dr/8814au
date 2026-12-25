@@ -3,11 +3,22 @@
 # time since its entry's statistics started, and for a station's link the
 # AP's beacon parameters. Each is left out while the driver does not hold it.
 
-rule the receive path keeps a peer's last unicast data rate with the width the phy status gave it, in one store
+rule the receive path keeps a peer's last unicast data rate with the width the phy status gave it as they came, in one store under the one test of the frame it makes; whether the pair is a rate is worked out when a station dump asks
 in core/rtw_recv.c rx_query_phy_status_of
-order if \(pattrib->bw == CHANNEL_WIDTH_MAX\) => if \(psta && IsFrameTypeData\(wlanhdr\) && !is_ra_bmc\)
-guard if \(psta && IsFrameTypeData\(wlanhdr\) && !is_ra_bmc\) => WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_pack\(pattrib->data_rate, pattrib->bw\)\);
+order if \(pattrib->bw == CHANNEL_WIDTH_MAX\) => if \(psta && IsFrameTypeData\(wlanhdr\)\) \{
+call WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_raw\(pattrib->data_rate, pattrib->bw\)\); inside if \(psta && IsFrameTypeData\(wlanhdr\)\) \{
+order psta->curr_rx_rate = pattrib->data_rate; => WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_raw\(pattrib->data_rate, pattrib->bw\)\);
 count 1 rx_rate_bw
+count 1 IsFrameTypeData\(
+count 2 is_ra_bmc\)
+never rtw_rx_rate_decode\(|rtw_tx_rate_decode\(|RTW_TXR_
+in include/rtw_tx_rate_info.h rtw_rx_rate_raw
+need ^return \(u16\)\(\(\(bw \+ 1\) << 8\) \| rate\);$
+count 1 ^return
+never \bif \(
+in include/rtw_tx_rate_info.h rtw_rx_rate_decode
+guard if \(!hi\) => return false;
+guard if \(code > RTW_TXR_CODE_LAST \|\| bw > RTW_TXR_BW_80_80\) => return false; before rtw_tx_rate_decode\(
 
 rule a station dump reports the receive rate from that word, and nothing while it holds none
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_rx_rate
