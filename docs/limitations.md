@@ -50,6 +50,13 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   none, so a frame sent with it shows the long one's bitrate (about 10% low). `rx bytes` counts the data frames
   as they arrived, before reordering and the replay check, so a duplicate the reorder window drops counts
   twice; `rx packets` counts what reached the network stack.
+- The TX status of a management frame user space sends (nl80211 `NL80211_CMD_FRAME`, the SDK's
+  `iface.send_frame`) is not an over-the-air acknowledgment in the default build, where the chip reports no ACK:
+  "acked" means the frame's USB write completed; "not acked" means the frame was refused before it reached the
+  bus, its write failed, or no completion came within 500 ms (it may still go out). The build with
+  `CONFIG_XMIT_ACK` keeps its wait for the ACK. The driver has no off-channel transmit (its wiphy does not
+  advertise `NL80211_ATTR_OFFCHANNEL_TX_OK`), so cfg80211 refuses a request for off-channel transmit and one for a
+  wait on the channel after the frame (`NL80211_ATTR_DURATION`), and the SDK refuses both before sending.
 - The adapter cannot wake the host. `iw phy` lists Wake-on-WLAN "wake up on anything" and
   `iw phy <phy> wowlan enable any` is taken (so is NetworkManager's `wake-on-wlan`), but that entry is a stub: the
   default build has no WoWLAN (`CONFIG_WOWLAN` is unsupported) and no suspend op. With it enabled, cfg80211 skips
