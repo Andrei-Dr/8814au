@@ -69,12 +69,13 @@ def test_iface_list_only_this_drivers():
 
 def test_iface_info():
     # the recorded interface: a monitor set to channel 6 without HT (as `iw set channel 6` does); the driver
-    # reported no power level when it was recorded; power save as cfg80211 gives a new interface (owed: power_save)
+    # reported no power level when it was recorded; the power save request as cfg80211 gives a new interface (owed:
+    # power_save) and no state: the modeled module has no power_save row
     r = valid(call('iface.info', {'ifname': 'wlan0'}))
     assert r == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
                  'mac': '02:00:00:00:00:01',
                  'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'channel_max_mbm': None,
-                 'power_save': fake.DEFAULT_PS, 'up': True}
+                 'power_save': None, 'power_save_requested': fake.DEFAULT_PS, 'up': True}
 
 
 def test_iface_info_without_a_channel_says_null():

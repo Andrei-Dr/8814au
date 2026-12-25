@@ -1060,6 +1060,15 @@ class FakeTransport(Transport):
                     (p['chplan'], p['country']), p['pending'] = p['pending'], None
             names += list(PLAN_ROWS)
             values += [p['chplan'], p['country']]
+        row = self.w.get('ps_row')
+        if row is not None:
+            # the driver's power_save row (include/rtw_ps_state.h): the build has LPS, the module was loaded with
+            # power save, power save is asked for on the interface and the interface is a station
+            self.model('power_save')
+            i = self.w['ifaces'][ifname]
+            names += ['power_save']
+            values += [int(bool(row.get('lps') and row.get('leisure', True) and i.get('ps', DEFAULT_PS)
+                                and i['iftype'] == IFTYPE['station']))]
         if self.w.get('live_gauges'):
             self.model('fcsfail_gauges')
             wiphy = self.w['ifaces'][ifname]['wiphy']

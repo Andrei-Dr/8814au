@@ -55,7 +55,7 @@ def test_a_build_without_power_save_takes_on_and_reads_the_request_back():
     assert valid(env) == {'ifname': 'wlan0', 'enabled': True}
     assert env['changed'] is True and env['previous'] == {'enabled': False}
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_POWER_SAVE', 'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, PS: 1}}]
-    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is True
+    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save_requested'] is True
 
 
 def test_a_build_without_power_save_takes_off():
@@ -69,7 +69,7 @@ def test_a_new_interface_reads_power_save_off():
     # the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT (rtw_power_mgnt is active by default, and a build without power
     # save clears it whatever rtw_power_mgnt says), so cfg80211 starts the interface off
     c, _ = caller(fake.world(iftype='station'))
-    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is False
+    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save_requested'] is False
 
 
 def test_the_state_in_force_is_unchanged_and_nothing_is_sent():
@@ -140,16 +140,45 @@ def test_on_an_interface_neither_station_nor_monitor_the_state_is_set_with_a_war
     assert len(env['warnings']) == 1 and 'ap interface' in env['warnings'][0], env['warnings']
 
 
-def test_iface_info_reports_power_save():
+def with_row(w, lps, leisure=True):
+    """A module with the power_save row, built with LPS or not, loaded with power save or not."""
+    w['ps_row'] = {'lps': lps, 'leisure': leisure}
+    return w
+
+
+def info(w):
+    c, _ = caller(w)
+    r = valid(c.call('iface.info', {'ifname': 'wlan0'}))
+    return r['power_save'], r['power_save_requested']
+
+
+def test_iface_info_reports_the_request_from_cfg80211():
     for on in (True, False):
-        c, _ = caller(with_ps(fake.world(iftype='station'), 'wlan0', on))
-        assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is on
+        assert info(with_ps(fake.world(iftype='station'), 'wlan0', on))[1] is on
+
+
+def test_iface_info_power_save_is_the_drivers_row_not_the_request():
+    # a build that cannot sleep took "on": the request reads on, the state off
+    assert info(with_row(with_ps(fake.world(iftype='station'), 'wlan0', True), lps=False)) == (False, True)
+    # a build with LPS, loaded with power save, a station, asked for: it can run
+    assert info(with_row(with_ps(fake.world(iftype='station'), 'wlan0', True), lps=True)) == (True, True)
+    # the same build loaded with power save off, and one where it is turned off on the interface
+    assert info(with_row(with_ps(fake.world(iftype='station'), 'wlan0', True), lps=True, leisure=False)) == (False, True)
+    assert info(with_row(with_ps(fake.world(iftype='station'), 'wlan0', False), lps=True)) == (False, False)
+
+
+def test_iface_info_power_save_is_null_from_a_module_without_the_row():
+    # a module from before the row: the state is unknown, never the request dressed as the state
+    assert info(with_ps(fake.world(iftype='station'), 'wlan0', True)) == (None, True)
+    assert info(with_ps(fake.world(iftype='station'), 'wlan0', False)) == (None, False)
 
 
 def test_iface_info_reports_no_power_save_for_the_monitor_vif():
     # the driver gives the vif none (cfg80211_rtw_set_power_mgmt refuses it); cfg80211's flag there means nothing
-    c, t = caller(with_ps(fake.world(with_vif=True), 'mon0', True))
-    assert valid(c.call('iface.info', {'ifname': 'mon0'}))['power_save'] is None
+    c, t = caller(with_row(with_ps(fake.world(with_vif=True), 'mon0', True), lps=True))
+    r = valid(c.call('iface.info', {'ifname': 'mon0'}))
+    assert r['power_save'] is None and r['power_save_requested'] is None
+    assert ('ethtool', 'mon0') not in t.calls
     assert ('nl80211', 'NL80211_CMD_GET_POWER_SAVE') not in t.calls
 
 
@@ -171,6 +200,6 @@ class GoneAway(fake.FakeTransport):
 
 def test_iface_info_power_save_is_null_only_when_the_kernel_has_none():
     c = ops.Caller(M, ops.REGISTRY, NoPowerMgmt(fake.world(iftype='station')))
-    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is None
+    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save_requested'] is None
     env = ops.Caller(M, ops.REGISTRY, GoneAway(fake.world(iftype='station'))).call('iface.info', {'ifname': 'wlan0'})
     assert env['ok'] is False and env['error']['code'] == 'no_device'
