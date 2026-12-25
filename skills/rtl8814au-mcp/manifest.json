@@ -153,8 +153,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-25T08:37:18Z",
-      "version": "2e215c2819387dfc"
+      "updated_at": "2026-12-25T14:58:30Z",
+      "version": "8761572e2fd2cf68"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -642,5 +642,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "6c155d2298169871"
+  "version": "0d9e39a9c6531c39"
 }
