@@ -66,7 +66,7 @@ radio host sends each frame over once, as it came off the ring, and the relay's 
 `monitor.capture`. A client cannot tell the two modes apart: every answer is the same, byte for byte.
 
 - Install the same rtl8814au version on both machines. The relay checks this at every session start and refuses
-  a radio host with another SDK version or catalog, naming both.
+  a radio host with another SDK version or driver API identity, naming both.
 - An op that names a file works on the relay's machine: `monitor.capture` writes its `path` there, and
   `monitor.inject` and `monitor.exchange` read their `pcap` there. The radio host never opens the file; the
   same checks as in direct mode run in the same order, so a missing directory or an existing file answers the
