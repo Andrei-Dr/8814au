@@ -6,6 +6,13 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
+- The TX status of a management frame user space sends (nl80211 `NL80211_CMD_FRAME`, answered with
+  `NL80211_CMD_FRAME_TX_STATUS`) is not the peer's acknowledgment in the default build. The driver parses no transmit
+  report from the chip (`CONFIG_XMIT_ACK` is not set), so "acked" says that the frame's write to the bus completed,
+  and nothing about whether the peer received or acknowledged it. "Not acked" does not say that the frame stayed in
+  the driver: it is also the answer when the write completed with an error, or had no completion within 500 ms, and
+  such a frame may have gone out or may still go out. A client that sends the frame again on "not acked" can put two
+  copies on the air.
 - The transmit stamp of an injected frame (`SO_TIMESTAMPING` with `SOF_TIMESTAMPING_TX_SOFTWARE` on the sending
   socket) is a software stamp of the moment the driver submits the USB transfer that carries the frame
   (`SCM_TSTAMP_SND`; frames that share a transfer share its moment). It is not the time the frame went on the air, and
