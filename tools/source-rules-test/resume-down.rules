@@ -90,11 +90,9 @@ count 1 ^return false;$
 # is linked; a close ends the link (rtw_indicate_disconnect(), which clears
 # the linked state) before the interface is down, and nothing in the suspend
 # or the resume sets it. An AP or mesh interface gets a BSS only where one
-# ran (ap-restore.rules), and a close ends that the same way; what is left is
-# the mode command, the interface's own mode given to the chip again, as a
-# mode change on that down interface gives it while the chip is up. A skip of
-# down interfaces here would leave the chip under a running monitor vif in
-# another mode than before the suspend.
+# ran (ap-restore.rules), and a close ends that the same way. What the step
+# still does on a down AP or mesh interface is the mode command ahead of that
+# test (rtw_ap_restore_network()): this rule does not cover it.
 rule the resume's per-interface step starts no link on an interface that held none at the suspend: a roam needs the count the suspend sets for a linked station alone, and a close ends the link first
 in os_dep/linux/os_intfs.c rtw_suspend_free_assoc_resource
 count 1 rtw_set_to_roam\(
