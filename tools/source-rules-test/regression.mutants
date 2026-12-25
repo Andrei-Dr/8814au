@@ -6628,3 +6628,11 @@ perl s/\t\tif \(!netif_running\(pnetdev\)\)\n\t\t\trtw_netdev_mark_closed\(padap
 mutant regression 3542 (resume-down.rules): a failed open at a resume marks a running interface closed
 file os_dep/linux/os_intfs.c
 perl s/\t\tif \(!netif_running\(pnetdev\)\)\n(\t\t\trtw_netdev_mark_closed\(padapter\);\n\t\tret = -1;)/$1/
+
+mutant regression 3543 (beacon-link.rules): a DTIM period that is not known yet is an error line and a warning on every call again
+file core/rtw_cmd.c
+perl s/\tif \(dtim == 0\)\n\t\treturn 0;\n\n//
+
+mutant regression 3544 (beacon-link.rules): the caller makes the beacon-count test on a count that is not known
+file core/rtw_cmd.c
+perl s/\t\tif \(bcn_cnt && \(rx_bcn_cnt < bcn_cnt\)\) \{/\t\tif (rx_bcn_cnt < bcn_cnt) {/
