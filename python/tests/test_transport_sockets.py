@@ -117,6 +117,80 @@ def test_ethtool_stats_of_an_interface_without_them(linux):
     assert e.value.errno == errno.ENODEV
 
 
+def _cycles_left(call, rounds=20):
+    """The objects only the garbage collector can free that ROUNDS calls of CALL leave behind."""
+    import gc
+    for _ in range(3):
+        call()
+    gc.collect()
+    gc.disable()
+    try:
+        for _ in range(rounds):
+            call()
+        return gc.collect()
+    finally:
+        gc.enable()
+
+
+def test_ethtool_stats_leave_no_reference_cycles(linux):
+    # the capture engine reads the statistics at every open and close, so a read leaves nothing for the
+    # collector, whether the interface has statistics, has none or is gone (pyroute2's own readers build a
+    # ctypes class per call: 15 cyclic objects per refused read, 29 per read that answers)
+    def reader(ifname):
+        def call():
+            try:
+                linux.ethtool_stats(ifname)
+            except TransportError as e:
+                assert e.errno in (errno.EOPNOTSUPP, errno.ENODEV), e
+        return call
+    for ifname in ['lo', 'no-such-if0'] + sorted(os.listdir('/sys/class/net')):
+        assert _cycles_left(reader(ifname)) == 0, ifname
+
+
+def test_ethtool_stats_of_this_host_are_the_names_pyroute2_reads(linux):
+    from pyroute2.ethtool.ioctl import IoctlEthtool
+    seen = 0
+    for ifname in sorted(os.listdir('/sys/class/net')):
+        try:
+            names, values = linux.ethtool_stats(ifname)
+        except TransportError as e:
+            assert e.errno in (errno.EOPNOTSUPP, errno.ENODEV), e
+            continue
+        seen += 1
+        assert len(names) == len(values) and all(isinstance(n, str) and n and '\0' not in n for n in names)
+        assert all(isinstance(v, int) and 0 <= v < 1 << 64 for v in values)
+        e = IoctlEthtool(ifname)
+        try:
+            assert names == [n for n, _ in e.get_statistics()], ifname
+        finally:
+            e.close()
+    if not seen:
+        pytest.skip('no interface of this host has ethtool statistics')
+
+
+def test_ethtool_stats_answers_parse():
+    import struct
+
+    from rtl8814au import _ethtool
+    # GSSET_INFO: the mask says whether the interface has the set, the first length word is its length
+    assert _ethtool.parse_sset_info(struct.pack('=IIQI', 0x37, 0, 1 << 1, 3)) == 3
+    assert _ethtool.parse_sset_info(struct.pack('=IIQI', 0x37, 0, 1 << 1, 0)) == 0
+    assert _ethtool.parse_sset_info(struct.pack('=IIQI', 0x37, 0, 0, 0)) is None
+    # GSTRINGS: NUL-padded names of 32 bytes; a full one has no terminator, what follows a NUL is not the name
+    names = [b'rx_packets', b'x' * 32, b'tx\0junk']
+    raw = struct.pack('=III', 0x1b, 1, 3) + b''.join(n + b'\0' * (32 - len(n)) for n in names)
+    assert _ethtool.parse_gstrings(raw, 3) == ['rx_packets', 'x' * 32, 'tx']
+    assert _ethtool.parse_gstrings(struct.pack('=III', 0x1b, 1, 0), 0) == []
+    # GSTATS: n_stats, then the 64-bit values
+    assert _ethtool.parse_gstats(struct.pack('=II3Q', 0x1d, 3, 1, (1 << 64) - 1, 0), 3) == [1, (1 << 64) - 1, 0]
+    # the kernel writes the count it used: one that moved between the requests is refused, never misread
+    for raw, parse in ((struct.pack('=III', 0x1b, 1, 2) + b'\0' * 96, _ethtool.parse_gstrings),
+                       (struct.pack('=II3Q', 0x1d, 2, 1, 2, 3), _ethtool.parse_gstats)):
+        with pytest.raises(TransportError) as e:
+            parse(raw, 3)
+        assert e.value.errno == errno.EIO
+
+
 def test_ethtool_drvinfo_of_an_interface_that_is_gone(linux):
     with pytest.raises(TransportError) as e:
         linux.ethtool_drvinfo('no-such-if0')
