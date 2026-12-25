@@ -155,7 +155,7 @@ def _vht_shape(vht):
     mcs = _whole(vht['mcs'], 0, 9, 'vht.mcs', 'a VHT MCS is 0 to 9')
     nss = _whole(vht['nss'], 1, 4, 'vht.nss', 'a VHT frame carries 1 to 4 streams')
     bw = vht.get('bw', 20)
-    if bw not in _VHT_BW_BYTE:
+    if isinstance(bw, (list, dict)) or bw not in _VHT_BW_BYTE:      # a JSON array or object is no width
         raise _bad('tx.vht.bw %r: VHT is injected at 20, 40 or 80 MHz' % (bw,))
     # IEEE Std 802.11 leaves MCS 9 undefined at 20 MHz except for 3 streams, and MCS 6 undefined at 80 MHz
     # for 3 streams (the driver refuses both, rtw_inject_resolve_rate, core/rtw_xmit.c)
@@ -214,7 +214,7 @@ def check_tx_shape(tx):
         raise _bad('tx.no_ack and tx.retries exclude each other: no_ack is one attempt that expects no ACK, '
                    'retries counts attempts up to one')
     protect = tx.get('protect')
-    if protect is not None and protect not in _PROTECT:
+    if protect is not None and (isinstance(protect, (list, dict)) or protect not in _PROTECT):
         raise _bad("tx.protect %r: the protection sent ahead of the frame is 'rts' (RTS/CTS) or 'cts' "
                    "(CTS-to-self)" % (protect,))
     return {'rate_kbps': rate,

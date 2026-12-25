@@ -844,6 +844,9 @@ def test_direct_mode_answers_a_call_refused_for_its_arguments_alone_in_its_words
 # The fields of an MCS or VHT rate that the driver cannot send at any channel, with direct mode's words for each
 # on an interface tuned to 80 MHz at 5 GHz (where nothing else of the call is at fault)
 TX_RATE_SHAPE = [
+    ({'vht': {'mcs': 1, 'nss': 1, 'bw': [80]}}, 'tx.vht.bw [80]: VHT is injected at 20, 40 or 80 MHz'),
+    ({'vht': {'mcs': 1, 'nss': 1, 'bw': {}}}, 'tx.vht.bw {}: VHT is injected at 20, 40 or 80 MHz'),
+    ({'mcs': {'index': 0, 'bw': [40]}}, 'tx.mcs.bw [40]: HT MCS is sent at 20 or 40 MHz'),
     ({'mcs': {'bogus': 1}}, "'bogus' is not a field of tx.mcs (the 6 it takes: index, bw, sgi, ldpc, stbc, sideband)"),
     ({'mcs': {}}, "tx.mcs: 'index' is missing"),
     ({'mcs': {'index': 'x'}}, "tx.mcs.index 'x' is not an integer"),
