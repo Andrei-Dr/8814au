@@ -5,8 +5,9 @@
 # mutant run (mutants.sh) makes every mutant's pass in one process, with
 # shortcuts of its own: the edit made in memory (as edit.awk makes it), and
 # what cannot differ from the unmutated file's pass left out. Here MDIFF_N
-# mutants of each kind (default 3: of every op of the generated ones, and of
-# the records by hand), drawn from DIFF_SEED (default 1), go through one such
+# mutants of each kind (default 3: of every op of the generated ones, of the
+# generated wraps of more than one line, and of the records by hand), drawn
+# from DIFF_SEED (default 1), go through one such
 # run; then each one again on its own: its edit made by edit.awk (a generated
 # one) or perl (one by hand) into an overlay, and a plain pass of the engine
 # on it (ONLY that file). The two must print the same bytes and exit the same
@@ -50,14 +51,18 @@ SRC="$src" GEN=1 "$eng" ./*.rules >"$w/gen" || { echo "mutant-diff: mutant gener
 		/^perl / { print "p" t name t file t substr($0, 6) }' ./*.mutants
 } >"$w/all"
 
-# DIFF_N of each kind (the op of a generated one, "perl" for one by hand),
-# through a generator of its own (awks differ in theirs), in the order of the list
+# MDIFF_N of each kind (the op of a generated one, "perl" for one by hand),
+# through a generator of its own (awks differ in theirs), in the order of the
+# list; then MDIFF_N of the wraps of more than one line, which alone tell the
+# line a wrap closes behind from the line it opens before (drawn last, so the
+# draws of the kinds are what they are without them)
 awk -F "$tab" -v per="$per" -v seed="$seed" '
 	function rnd(m) {
 		x = (48271 * x) % 2147483647
 		return x % m
 	}
 	{ k = $1 == "p" ? "perl" : $4; n[k]++; at[k, n[k]] = NR }
+	$1 == "g" && $4 == "wrap" && $5 != $6 { wide[++nwide] = NR }
 	END {
 		x = seed % 2147483646 + 1
 		for (k in n)
@@ -77,6 +82,14 @@ awk -F "$tab" -v per="$per" -v seed="$seed" '
 				}
 				pick[r] = 1
 			}
+		}
+		for (j = 1; j <= per && j <= nwide; j++) {
+			for (try = 0; try < 100; try++) {
+				r = wide[rnd(nwide) + 1]
+				if (!(r in pick))
+					break
+			}
+			pick[r] = 1
 		}
 		for (r in pick)
 			print r
