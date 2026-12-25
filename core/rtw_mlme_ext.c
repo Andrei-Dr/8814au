@@ -17618,6 +17618,10 @@ u8 sitesurvey_cmd_hdl(_adapter *padapter, u8 *pbuf)
 #ifdef CONFIG_RTW_CFGVENDOR_RANDOM_MAC_OUI
 		struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 #endif
+#if defined(CONFIG_ATMEL_RC_PATCH)
+	/* the arm that sets the fixed time per channel reads the link state */
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+#endif
 	u8 val8;
 
 #ifdef CONFIG_P2P

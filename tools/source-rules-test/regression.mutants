@@ -6529,6 +6529,10 @@ mutant regression 3426 (scan-dwell.rules): the survey's baseline pass halves a d
 file core/rtw_mlme_ext.c
 perl s/scan_ms = rtw_scan_bl_ms\(scan_ms, ss->duration\);/scan_ms = scan_ms \/ 2;/
 
+mutant regression 3521 (scan-dwell.rules): the survey step of a build with a fixed time per channel reads a link state it does not declare: the build does not compile
+file core/rtw_mlme_ext.c
+perl s/\t\/\* the arm that sets the fixed time per channel reads the link state \*\/\n\tstruct mlme_priv \*pmlmepriv = &padapter->mlmepriv;\n//
+
 mutant regression 3441 (mgmt-tx-status.rules): a write that completed with an error is answered "not sent", which is tried again
 file core/rtw_mlme_ext.c
 perl s/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_WRITE_ERR;/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_NOT_SENT;/

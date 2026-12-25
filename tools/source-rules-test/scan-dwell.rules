@@ -43,6 +43,12 @@ rule the wiphy advertises the dwell where the scan op takes it
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy under RTW_SCAN_REQUEST_HAS_DURATION !CONFIG_ATMEL_RC_PATCH
 call wiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);
 
+# The arm of the survey step that such a build takes reads the link state. It
+# has to compile for a build to hold the guards above.
+rule the survey step of a build with a fixed time per channel declares what it reads
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl under CONFIG_ATMEL_RC_PATCH
+need struct mlme_priv \*pmlmepriv = &padapter->mlmepriv;
+
 # The duration a radio measurement request names is a peer's. It reaches the
 # scan's timeout estimate (above) through a field of its own and nothing else:
 # the survey's channel timer runs for the dwell of a user's scan request only.
