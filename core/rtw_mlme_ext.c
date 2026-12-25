@@ -15884,7 +15884,7 @@ static int rtw_auto_ap_start_beacon(_adapter *adapter)
 	ie = rtw_set_ie(ie, _SSID_IE_, ssid_len, ssid, &sz);
 
 	/* supported rates */
-	wireless_mode = (WIRELESS_11BG_24N & padapter->registrypriv.wireless_mode);
+	wireless_mode = (WIRELESS_11BG_24N & adapter->registrypriv.wireless_mode);
 	rtw_set_supported_rate(supportRate, wireless_mode);
 	rateLen = rtw_get_rateset_len(supportRate);
 	if (rateLen > 8)
