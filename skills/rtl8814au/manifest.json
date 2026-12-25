@@ -137,8 +137,8 @@
       "version": "abfef3bbf882afc8"
     },
     "references/op-iface.send_frame.md": {
-      "updated_at": "2026-12-25T06:33:07Z",
-      "version": "18013725254e7f79"
+      "updated_at": "2026-12-25T06:34:16Z",
+      "version": "46c76ffabc45bd74"
     },
     "references/op-iface.set_bitrates.md": {
       "updated_at": "2026-12-24T18:09:11Z",
@@ -662,5 +662,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "4cc554be85fe7304"
+  "version": "448a80e9d8b44f3c"
 }
