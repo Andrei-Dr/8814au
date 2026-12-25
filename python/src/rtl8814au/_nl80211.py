@@ -27,7 +27,7 @@ SOL_NETLINK = 270           # linux/socket.h
 NETLINK_ADD_MEMBERSHIP = 1  # linux/netlink.h
 _PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
-       'binary-items': 'cdata', 's8-indexed': 'cdata', 'bitmask': 'uint32'}
+       'binary-items': 'cdata', 's8-indexed': 'cdata', 'u16-items-indexed': 'cdata', 'bitmask': 'uint32'}
 _FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's8': '=b', 's32': '=i'}
 
 
@@ -123,7 +123,7 @@ class Codec(object):
                 # the kernel reads the children in order (nla_for_each_nested), each one's type its index (the band
                 # of NL80211_ATTR_TX_RATES), each a nest of the set's attributes
                 value = b''.join(tlv(int(n), self._nest(arg, v)) for n, v in value.items())
-            elif kind in ('nested', 'list', 's8-indexed', 'u32-list'):
+            elif kind in ('nested', 'list', 's8-indexed', 'u32-list', 'u16-items-indexed'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
@@ -174,7 +174,8 @@ class Codec(object):
             # pyroute2 names a type its nla_map (the vendored names) lacks UNKNOWN: keep its number (a newer
             # kernel's value), which the op decodes (uapi_word)
             return [v['header']['type'] if n == 'UNKNOWN' else n for n, v in value.get('attrs', [])]
-        if kind in ('nested', 'list', 'indexed', 'u32-items', 'binary-items', 's8-indexed', 'u32-list'):
+        if kind in ('nested', 'list', 'indexed', 'u32-items', 'binary-items', 's8-indexed', 'u32-list',
+                    'u16-items-indexed'):
             return self._value(name, typ, bytes(value))
         if kind == 'binary':
             return bytes(value)
@@ -209,6 +210,10 @@ class Codec(object):
         if kind == 's8-indexed':
             # the child's type is its index (nl80211_put_signal: the chain number), and indexes may skip
             return dict((t, self._scalar(name, 's8', v)) for t, v in tlvs(raw))
+        if kind == 'u16-items-indexed':
+            # the child's type is its index (nl80211_send_mgmt_stypes: the interface type), each a run of u16
+            # children (NL80211_ATTR_FRAME_TYPE, repeated), in order
+            return dict((t, [self._scalar(name, 'u16', x) for _, x in tlvs(v)]) for t, v in tlvs(raw))
         if kind == 'flags':
             # a value the vendored names lack keeps its number (a newer kernel); the op decodes it (uapi_word)
             return [self.m.name(arg, t) or t for t, _ in tlvs(raw)]

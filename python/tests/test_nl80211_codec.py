@@ -208,3 +208,47 @@ def test_the_map_decodes_the_channel_switch_and_mic_event_attributes():
     assert m['cmd'] == 'NL80211_CMD_MICHAEL_MIC_FAILURE'
     assert m['attrs'] == {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_MAC': '02:00:00:00:00:02',
                           'NL80211_ATTR_KEY_TYPE': 0}
+
+
+# opaque bytes: the first two octets name a management subtype, the rest is filler; the codec carries a frame and
+# never reads one
+OPAQUE = bytes([0xd0, 0x00]) + b'\xee' * 30
+
+
+def test_the_frame_command_encodes_its_attributes_and_its_reply_decodes():
+    # NL80211_CMD_FRAME (59): IFINDEX 7, FRAME (51) the caller's bytes as they are, WIPHY_FREQ (38) 2412,
+    # DURATION (87) a u32, OFFCHANNEL_TX_OK (108) and DONT_WAIT_FOR_ACK (142) flags; the reply carries COOKIE (88),
+    # a u64
+    raw = C.encode('NL80211_CMD_FRAME', {'NL80211_ATTR_IFINDEX': 7, 'NL80211_ATTR_FRAME': OPAQUE,
+                                         'NL80211_ATTR_WIPHY_FREQ': 2412, 'NL80211_ATTR_DURATION': 20,
+                                         'NL80211_ATTR_OFFCHANNEL_TX_OK': True,
+                                         'NL80211_ATTR_DONT_WAIT_FOR_ACK': True})
+    assert body(raw) == (tlv(3, u32(7)) + tlv(51, OPAQUE) + tlv(38, u32(2412)) + tlv(87, u32(20)) + tlv(108, b'')
+                         + tlv(142, b''))
+    reply = C.decode(C.encode('NL80211_CMD_FRAME', {'NL80211_ATTR_COOKIE': 2 ** 40 + 3}))
+    assert reply == {'cmd': 'NL80211_CMD_FRAME', 'attrs': {'NL80211_ATTR_COOKIE': 2 ** 40 + 3}}
+
+
+def test_the_tx_status_event_decodes_its_cookie_and_ack_flag():
+    # NL80211_CMD_FRAME_TX_STATUS (60) as nl80211_frame_tx_status puts it: WIPHY, IFINDEX, WDEV, FRAME, COOKIE and
+    # the ACK flag (92) only when acked
+    for ack in (True, False):
+        attrs = (tlv(1, u32(0)) + tlv(3, u32(5)) + tlv(153, struct.pack('=Q', 1)) + tlv(51, OPAQUE)
+                 + tlv(88, struct.pack('=Q', 9)) + (tlv(92, b'') if ack else b''))
+        raw = struct.pack('=IHHII', 20 + len(attrs), 0x1c, 0, 0, 0) + bytes([60, 1, 0, 0]) + attrs
+        want = {'NL80211_ATTR_WIPHY': 0, 'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_WDEV': 1,
+                'NL80211_ATTR_FRAME': OPAQUE, 'NL80211_ATTR_COOKIE': 9}
+        if ack:
+            want['NL80211_ATTR_ACK'] = True
+        assert C.decode(raw) == {'cmd': 'NL80211_CMD_FRAME_TX_STATUS', 'attrs': want}
+
+
+def test_the_wiphy_frame_types_decode_per_interface_type():
+    # NL80211_ATTR_TX_FRAME_TYPES (99) as nl80211_send_mgmt_stypes puts it: one nest per interface type (its type
+    # the iftype number, empty when the type sends none), each a run of NL80211_ATTR_FRAME_TYPE (101) u16 children,
+    # one per management subtype the type may send ((subtype << 4) | IEEE80211_FTYPE_MGMT)
+    def u16(v):
+        return struct.pack('=H', v)
+    types = tlv(99, tlv(0, b'') + tlv(2, tlv(101, u16(0x40)) + tlv(101, u16(0xd0))) + tlv(6, b''))
+    a = C.decode(wiphy_reply(types))['attrs']
+    assert a['NL80211_ATTR_TX_FRAME_TYPES'] == {0: [], 2: [0x40, 0xd0], 6: []}
