@@ -11,7 +11,7 @@
 # it, the ones the scan op reads it on.
 
 rule a scan request's dwell that the survey cannot hold is refused
-in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan under RTW_SCAN_REQUEST_HAS_DURATION
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan under RTW_SCAN_REQUEST_HAS_DURATION !CONFIG_ATMEL_RC_PATCH
 guard if \(rtw_scan_dwell_ms\(request->duration, &dwell_ms\) < 0\) => return -EINVAL;
 count 1 rtw_scan_dwell_ms\(
 
@@ -34,11 +34,46 @@ count 1 set_survey_timer\(pmlmeext, scan_ms\);
 
 rule the scan's timeout is worked out from the dwell its own request names, not the last survey's
 in core/rtw_cmd.c rtw_sitesurvey_cmd
-call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\); inside if \(res == _SUCCESS\) \{
+call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, !pparm \? 0 : pparm->duration \? pparm->duration : pparm->meas_duration\); inside if \(res == _SUCCESS\) \{
 in core/rtw_mlme_ext.c rtw_scan_timeout_decision
 guard if \(duration\) => scan_ms = duration;
 never ss->duration
 
 rule the wiphy advertises the dwell where the scan op takes it
-in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy under RTW_SCAN_REQUEST_HAS_DURATION
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy under RTW_SCAN_REQUEST_HAS_DURATION !CONFIG_ATMEL_RC_PATCH
 call wiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);
+
+# The duration a radio measurement request names is a peer's. It reaches the
+# scan's timeout estimate (above) through a field of its own and nothing else:
+# the survey's channel timer runs for the dwell of a user's scan request only.
+rule a measurement request's duration never becomes the dwell of the survey's channel timer
+in core/rtw_rm.c rm_sitesurvey under CONFIG_RTW_80211K
+count 1 parm\.meas_duration = prm->q\.meas_dur;
+never parm\.duration
+in core/rtw_mlme_ext.c sitesurvey_res_reset
+count 1 ss->duration = parm->duration;
+never meas_duration
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+never meas_duration
+
+# A request that names a dwell and gets no survey of its own was not carried
+# out: it is reported aborted, never complete from the last survey's results
+# (rtw_scan_unrun_aborted(), include/rtw_scan_dwell.h), and it does not share
+# a buddy interface's survey, which runs for that survey's time per channel.
+# A request that names no dwell is answered as before.
+rule a scan request that names a dwell and gets no survey is reported aborted
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan
+count 1 pwdev_priv->deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);
+never deferred_scan_aborted = scan_refused
+never scan_via_buddy = rtw_cfg80211_scan_via_buddy
+
+# The dwell is taken, and advertised, only by a build whose survey runs for
+# it: with CONFIG_ATMEL_RC_PATCH the time per channel is fixed (the two rules
+# above name that condition). The antenna-diversity baseline pass halves the
+# survey's own time, never a dwell the request named (rtw_scan_bl_ms(),
+# include/rtw_scan_dwell.h).
+rule the survey's baseline pass does not halve a dwell the request named
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+never scan_ms = scan_ms / 2;
+in core/rtw_mlme_ext.c
+need ^#include <rtw_scan_dwell\.h>$

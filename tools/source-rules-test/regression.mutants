@@ -3014,7 +3014,7 @@ perl s/\t\tinfo\.aborted = aborted;\n//
 
 mutant regression 1589 (scan-report.rules): every request answered without scanning is stored as refused, not only the one a hold-off refused
 file os_dep/linux/ioctl_cfg80211.c
-perl s/pwdev_priv->deferred_scan_aborted = scan_refused;/pwdev_priv->deferred_scan_aborted = _TRUE;/
+perl s/pwdev_priv->deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);/pwdev_priv->deferred_scan_aborted = _TRUE;/
 
 mutant regression 1535 (usb-probe.rules): the RtInPipe bound is removed from the one test, so in endpoints are stored with no bound
 file os_dep/linux/usb_intf.c
@@ -6500,3 +6500,27 @@ perl s/rtw_scan_wait_completed_or_end\(padapter\);/rtw_scan_wait_completed(padap
 mutant regression 3412 (scan-abort.rules): the BSS start cuts a survey short where it can wait it out
 file core/rtw_mlme.c
 perl s/\tif \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\)\n\t\trtw_scan_abort\(adapter\);\n\telse\n\t\trtw_scan_wait_completed\(adapter\);/\trtw_scan_abort(adapter);/
+
+mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
+file core/rtw_rm.c
+perl s/\tparm\.meas_duration = prm->q\.meas_dur;/\tparm.duration = prm->q.meas_dur;/
+
+mutant regression 3422 (scan-dwell.rules): the survey's state takes a measurement's duration where its request names no dwell
+file core/rtw_mlme_ext.c
+perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->duration : parm->meas_duration;/
+
+mutant regression 3423 (scan-dwell.rules): the scan's timeout estimate loses the duration of a measurement request
+file core/rtw_cmd.c
+perl s/pparm->duration \? pparm->duration : pparm->meas_duration\)/pparm->duration)/
+
+mutant regression 3424 (scan-dwell.rules): a request that named a dwell and got no survey is reported complete again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);/deferred_scan_aborted = scan_refused;/
+
+mutant regression 3425 (scan-dwell.rules): a request that names a dwell shares a buddy interface's survey and its time per channel
+file os_dep/linux/ioctl_cfg80211.c
+perl s/scan_via_buddy = dwell_ms \? _FALSE : rtw_cfg80211_scan_via_buddy/scan_via_buddy = rtw_cfg80211_scan_via_buddy/
+
+mutant regression 3426 (scan-dwell.rules): the survey's baseline pass halves a dwell the request named again
+file core/rtw_mlme_ext.c
+perl s/scan_ms = rtw_scan_bl_ms\(scan_ms, ss->duration\);/scan_ms = scan_ms \/ 2;/

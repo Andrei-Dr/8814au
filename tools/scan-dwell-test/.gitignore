@@ -1,3 +1,5 @@
 scan_dwell_test
 *.dSYM/
 mutant.*/
+rm_test
+rm_extract.h

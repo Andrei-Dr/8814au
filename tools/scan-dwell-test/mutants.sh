@@ -54,5 +54,17 @@ mutant "a refusal writes the output" $D \
 	's/\tu32 v = \(\(u32\)tu \* 1024 \+ 999\) \/ 1000;\n/\tu32 v = ((u32)tu * 1024 + 999) \/ 1000;\n\n\t*ms = 0;\n/'
 mutant "a refusal reported as success" $D \
 	's/\t\treturn -1;/\t\treturn 0;/'
+mutant "a request that named a dwell and got no survey reported complete" $D \
+	's/return \(refused \|\| dwell_ms\) \? 1 : 0;/return refused ? 1 : 0;/'
+mutant "a refused request that named no dwell reported complete" $D \
+	's/return \(refused \|\| dwell_ms\) \? 1 : 0;/return dwell_ms ? 1 : 0;/'
+mutant "every request without a survey reported aborted" $D \
+	's/return \(refused \|\| dwell_ms\) \? 1 : 0;/return 1;/'
+mutant "the baseline pass halves a dwell the request named" $D \
+	's/return dwell_ms \? scan_ms : scan_ms \/ 2;/return scan_ms \/ 2;/'
+mutant "the baseline pass no longer halves the survey's own time" $D \
+	's/return dwell_ms \? scan_ms : scan_ms \/ 2;/return scan_ms;/'
+mutant "the baseline pass halves only a named dwell" $D \
+	's/return dwell_ms \? scan_ms : scan_ms \/ 2;/return dwell_ms ? scan_ms \/ 2 : scan_ms;/'
 
 mv_summary
