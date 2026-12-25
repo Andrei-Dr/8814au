@@ -20,3 +20,12 @@ guard if \(purb->status == -ESHUTDOWN\) => rtw_set_drv_stopped\(padapter\);
 count 1 rtw_set_surprise_removed\(
 count 1 rtw_set_drv_stopped\(
 order cls = rtw_usb_tx_status_class\(purb->status\); => if \(cls == RTW_USB_TX_STOPPED\) => if \(cls == RTW_USB_TX_GONE\) \{ => ATOMIC_INC\(cls == RTW_USB_TX_STALL \? &pxmitpriv->tx_urb_err_stall : &pxmitpriv->tx_urb_err_transient\);
+
+# Since a failed transfer no longer stops the adapter, its completion can run
+# once per transfer for as long as the stack keeps sending. Its log line is
+# rate-limited like the receive side's (usb_rx_urb_log()); the counters carry
+# every failure.
+rule the log line of a failed bulk-out transfer is rate-limited: a bus that fails every transfer does not print a line per transfer
+in os_dep/linux/usb_ops_linux.c usb_write_port_complete
+count 1 ^RTW_INFO\("###=> urb_write_port_complete status
+guard if \(net_ratelimit\(\)\) => RTW_INFO\("###=> urb_write_port_complete status.*\);
