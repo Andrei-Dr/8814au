@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # User-space test of which interfaces a system resume brings up. It compiles
-# rtw_resume_process_normal(), the two helpers it uses and
+# rtw_resume_process_normal(), the helpers it uses and
 # rtw_os_mon_ifaces_up(), cut out of os_dep/linux/os_intfs.c whole, not
 # copies, against stand-ins: an open that leaves the marks _netdev_open()
 # leaves (CONFIG_IOCTL_CFG80211).
@@ -13,7 +13,8 @@
 #                       the interface's marks are what they were before the
 #                       suspend; the open fails: an interface that is down
 #                       is left marked closed, one that runs as the open left
-#                       it; under ASan and UBSan
+#                       it; a second interface that is down is left closed
+#                       too; under ASan and UBSan
 #
 CC ?= cc
 OSDEP ?= ../../os_dep/linux
@@ -37,6 +38,7 @@ extract.h: $(OSDEP)/os_intfs.c
 	awk '/^unsigned int rtw_os_mon_ifaces_up\(_adapter \*adapter\)$$/ || \
 	     /^static void rtw_netdev_mark_closed\(_adapter \*padapter\)$$/ || \
 	     /^static bool rtw_dev_netdev_runs\(struct dvobj_priv \*dvobj\)$$/ || \
+	     /^static void rtw_resume_netdevs_settle\(struct dvobj_priv \*dvobj\)$$/ || \
 	     /^int rtw_resume_process_normal\(_adapter \*padapter\)$$/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@grep -q '^int rtw_resume_process_normal' $@ && grep -q '^unsigned int rtw_os_mon_ifaces_up' $@ || \

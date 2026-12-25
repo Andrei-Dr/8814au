@@ -6,7 +6,10 @@
  * the adapter was unloaded. With open_fails it leaves what the error path of
  * _netdev_open() leaves after a bring-up that failed: marked up (the mark is
  * set at entry and the error path does not take it back), not loaded, carrier
- * off, queue stopped, net_closed untouched.
+ * off, queue stopped, net_closed untouched. With a second interface (a
+ * CONFIG_CONCURRENT_MODE device) the open of the primary also opens a second
+ * interface that is not loaded, running or not, as _netdev_vir_if_open()
+ * does: loaded, net_closed cleared, queue awake.
  */
 #include <signal.h>
 #include <stdbool.h>
@@ -62,6 +65,9 @@ static void rtw_signal_process(int pid, int sig) { (void)pid; (void)sig; }
 static void rtw_mi_resume_process_normal(_adapter *a) { (void)a; roams++; }
 static void rtw_netif_carrier_off(struct net_device *d) { d->carrier = false; }
 static void rtw_netif_stop_queue(struct net_device *d) { d->queue_on = false; }
+static void rtw_netif_carrier_on(struct net_device *d) { d->carrier = true; }
+static void rtw_netif_start_queue(struct net_device *d) { d->queue_on = true; }
+static u8 rtw_is_adapter_up(_adapter *a) { return a && a->bup; }
 
 static void caron(_adapter *a, bool buddy_only)
 {
@@ -70,6 +76,8 @@ static void caron(_adapter *a, bool buddy_only)
 
 	for (i = 0; i < dv->iface_nums; i++) {
 		if (buddy_only && dv->padapters[i] == a)
+			continue;
+		if (!rtw_is_adapter_up(dv->padapters[i]))
 			continue;
 		dv->padapters[i]->pnetdev->carrier = true;
 		dv->padapters[i]->pnetdev->queue_on = true;
@@ -102,6 +110,13 @@ static int pm_netdev_open(struct net_device *d, u8 normal)
 	a->net_closed = _FALSE;
 	d->carrier = true;
 	d->queue_on = true;
+	if (a->dvobj->iface_nums > 1 && !a->dvobj->padapters[1]->bup) {
+		_adapter *sec = a->dvobj->padapters[1];
+
+		sec->bup = _TRUE;
+		sec->net_closed = _FALSE;
+		sec->pnetdev->queue_on = true;
+	}
 	return 0;
 }
 _adapter *the_primary;
@@ -134,8 +149,11 @@ static void rig_init(struct rig *r, int ifaces, bool main_up, bool vif_up, bool 
 	r->a[0].netif_up = main_up;
 	r->a[0].net_closed = !main_up;
 	r->a[0].mon_vif_running = vif_up;
-	if (ifaces > 1)
+	if (ifaces > 1) {
 		r->nd[1].running = second_up;
+		r->a[1].netif_up = second_up;
+		r->a[1].net_closed = !second_up;
+	}
 	the_primary = &r->a[0];
 	bringups = opens = roams = open_fails = 0;
 }
@@ -187,6 +205,16 @@ int main(void)
 	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
 	closed_as_before(name, &r);
 	CHECK(r.nd[1].carrier && r.nd[1].queue_on, "the running interface's carrier and queue are not on");
+	CHECK(r.a[1].netif_up == _TRUE && r.a[1].net_closed == _FALSE, "the running interface is not marked open");
+
+	name = "primary down, monitor vif up, second interface down";
+	rig_init(&r, 2, false, true, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	closed_as_before(name, &r);
+	CHECK(r.a[1].netif_up == _FALSE, "netif_up of the down second interface is not what it was before the suspend");
+	CHECK(r.a[1].net_closed == _TRUE, "net_closed of the down second interface is not what it was before the suspend");
+	CHECK(!r.nd[1].carrier, "the carrier of the down second interface is on");
+	CHECK(!r.nd[1].queue_on, "the queue of the down second interface is started");
 
 	name = "two interfaces, all down";
 	rig_init(&r, 2, false, false, false);
@@ -215,6 +243,6 @@ int main(void)
 		printf("resume-down: %d checks FAILED\n", fails);
 		return 1;
 	}
-	printf("resume-down: 8 cases passed\n");
+	printf("resume-down: 9 cases passed\n");
 	return 0;
 }
