@@ -335,11 +335,13 @@ def test_counters_read_decodes_the_signed_row_exactly_like_telemetry_does():
     assert r['counters'][0]['value'] == t['raw']['cfo_khz']  # one decode, both ops: they cannot disagree
 
 
-def test_the_real_pyroute2_decode_of_a_negative_row_reaches_both_ops_as_a_negative_number(monkeypatch):
-    # through pyroute2's own ctypes path, not a stub of it: the gstats buffer as the kernel fills it - the
-    # raw u64 of -3000 - decoded by pyroute2's own struct, and the number IT hands over is what both ops
-    # must answer as -3000
+def test_the_ethtool_decode_of_a_negative_row_reaches_both_ops_as_a_negative_number(monkeypatch):
+    # through _ethtool's own buffers, not a stub of them: a fake kernel writes its answers to the three requests
+    # over the memory each request points at - the gstats answer holds the raw u64 of -3000 - and the number
+    # _ethtool hands over is what both ops must answer as -3000
+    import ctypes
     import struct as _struct
+    import types
 
     import pyroute2.ethtool.ioctl as pio
 
@@ -348,23 +350,30 @@ def test_the_real_pyroute2_decode_of_a_negative_row_reaches_both_ops_as_a_negati
 
     u64 = (1 << 64) - 3000
     rows = list(TELE_ORDER)
-    raw = _struct.pack('<II', pio.ETHTOOL_GSTATS, len(rows)) + b''.join(
-        _struct.pack('<Q', u64 if n == 'cfo_khz' else 0) for n in rows)
-    g = pio.generate_EthtoolGStats(len(rows)).from_buffer_copy(raw)  # pyroute2's own c_uint64 array
     at = rows.index('cfo_khz')
-    assert g.data[at] == u64  # unsigned, wide: no sign interpretation before the SDK's
+    answers = {
+        _ethtool.ETHTOOL_GSSET_INFO: _struct.pack('=IIQI', _ethtool.ETHTOOL_GSSET_INFO, 0,
+                                                  1 << _ethtool.ETH_SS_STATS, len(rows)),
+        _ethtool.ETHTOOL_GSTRINGS: _struct.pack('=III', _ethtool.ETHTOOL_GSTRINGS, _ethtool.ETH_SS_STATS, len(rows))
+        + b''.join(n.encode().ljust(_ethtool.ETH_GSTRING_LEN, b'\0') for n in rows),
+        _ethtool.ETHTOOL_GSTATS: _struct.pack('=II', _ethtool.ETHTOOL_GSTATS, len(rows))
+        + b''.join(_struct.pack('=Q', u64 if n == 'cfo_khz' else 0) for n in rows),
+    }
 
-    class Stub:
+    class Kernel:
+        """IoctlEthtool as _ethtool drives it: the request's address in ifreq.gstats, the answer written over it."""
+
         def __init__(self, ifname):
-            self.stat_names = rows
+            self.ifreq = types.SimpleNamespace(gstats=None)
 
-        def get_statistics(self):
-            return list(zip(rows, g.data))  # what pyroute2's own get_statistics returns
+        def ioctl(self):
+            cmd = _struct.unpack('=I', ctypes.string_at(self.ifreq.gstats, 4))[0]
+            ctypes.memmove(self.ifreq.gstats, answers[cmd], len(answers[cmd]))
 
         def close(self):
             pass
 
-    monkeypatch.setattr(pio, 'IoctlEthtool', Stub)
+    monkeypatch.setattr(pio, 'IoctlEthtool', Kernel)
     names, values = _ethtool.stats('wlan0')
     assert names == rows and values[at] == u64  # the SDK's transport path reads the same number
 
