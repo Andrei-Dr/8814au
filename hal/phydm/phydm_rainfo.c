@@ -1279,9 +1279,13 @@ void phydm_ra_registed(void *dm_void, u8 sta_idx,
 
 	PHYDM_DBG(dm, DBG_RA_MASK, "rssi_assoc=%d\n", rssi_from_assoc);
 
-	/* not measured yet: no start level of the driver's choosing, as for a weak signal */
+	/*
+	 * Not measured yet: level 1, the level every association took through
+	 * v1.2.2, where the -1 read as 255 and so as above 40. The peer's first
+	 * measured frames move the firmware from there.
+	 */
 	if (!rtw_rssi_known(rssi_from_assoc))
-		init_ra_lv = 0;
+		init_ra_lv = 1;
 	else if (rssi_from_assoc > 40)
 		init_ra_lv = 1;
 	else if (rssi_from_assoc > 20)
