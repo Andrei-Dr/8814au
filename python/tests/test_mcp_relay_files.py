@@ -346,8 +346,20 @@ def test_a_step_that_raises_no_oserror_is_answered_and_the_session_stays_in_step
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
-def capture_result(path, frames, size):
-    return {'path': path, 'format': 'pcapng', 'frames_written': frames, 'bytes_written': size, 'capture': {}}
+def honest_report():
+    """A CaptureReport as the SDK makes one (a direct-mode sample over the fake): what an honest radio host
+    reports beside a capture's file."""
+    import fake
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()).call('monitor.sample', {'ifname': 'wlan0'})
+    assert env['ok'] is True, env
+    return env['result']['capture']
+
+
+def capture_result(path, frames, size, report=None):
+    return {'path': path, 'format': 'pcapng', 'frames_written': frames, 'bytes_written': size,
+            'capture': honest_report() if report is None else report}
 
 
 def test_ok_for_a_capture_whose_file_the_relay_never_made_is_refused(tmp_path, monkeypatch):
@@ -974,10 +986,11 @@ def sample_doc(rows):
     return dict(doc, frames=rows)
 
 
-def sampled(tmp_path, monkeypatch, rows, tally=None):
+def sampled(tmp_path, monkeypatch, rows, tally=None, fields=None):
     """monitor.sample through a radio host that answers ROWS, and its ring numbers with TALLY's keys set (a value
-    of None for a key: the key left out): (the envelope, whether the session was kept)."""
-    doc = sample_doc(rows)
+    of None for a key: the key left out), and the harvest's own FIELDS set: (the envelope, whether the session was
+    kept)."""
+    doc = dict(sample_doc(rows), **(fields or {}))
     for key, value in (tally or {}).items():
         if value is None:
             del doc['tally'][key]
@@ -1041,15 +1054,164 @@ def test_a_sampled_ring_with_more_numbers_than_a_ring_counts_is_refused(tmp_path
     assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
 
 
+def not_read():
+    from rtl8814au._capture import macrx
+    return macrx.unavailable('not_read')
+
+
 @pytest.mark.parametrize('window,said', [
     ([COUNTS, None], {'mac_received': 10, 'mac_fifo_dropped': 1, 'mac_reads': 2, 'completeness_unavailable': None}),
-    ([None, {'code': 'not_read', 'reason': 'r'}],
-     {'mac_received': None, 'completeness_unavailable': {'code': 'not_read', 'reason': 'r'}})])
+    ([None, not_read()], {'mac_received': None, 'completeness_unavailable': not_read()})])
 def test_a_sampled_mac_count_window_as_the_ring_reads_it_is_taken(tmp_path, monkeypatch, window, said):
     env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]], {'mac_window': window})
     assert env['ok'] is True and kept, env
     report = env['result']['capture']
     assert dict((k, report[k]) for k in said) == said
+
+
+# Every number the relay takes from the radio host is held to what its source can hold: the ring's and the MAC's
+# counters are 64-bit (ethtool -S totals are u64), a run time is within the call's own bound (its timeout_ms + 5 s).
+# A number past that is refused as a bad frame row is, and no arithmetic on it is left to fail as an internal error.
+U64 = 1 << 64
+ROW = [[1, 200, 8, b64(bytes(8))]]
+
+
+@pytest.mark.parametrize('value', [U64, 10 ** 400], ids=['2**64', '10**400'])
+@pytest.mark.parametrize('key', ['kernel_stored', 'frames_returned', 'kernel_dropped', 'netdev_rx_dropped',
+                                 'max_block_hold_ms'])
+def test_a_sampled_ring_number_past_a_64_bit_counter_is_refused(tmp_path, monkeypatch, key, value):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, {key: value, 'mac_window': [dict(COUNTS, received=1), None]})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+@pytest.mark.parametrize('value', [U64, 10 ** 400], ids=['2**64', '10**400'])
+@pytest.mark.parametrize('field', ['received', 'fifo_dropped', 'reads'])
+def test_a_sampled_mac_count_past_a_64_bit_counter_is_refused(tmp_path, monkeypatch, field, value):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, {'mac_window': [dict(COUNTS, **{field: value}), None]})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+def test_a_sampled_count_at_the_top_of_a_64_bit_counter_is_taken(tmp_path, monkeypatch):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, {'kernel_stored': U64 - 1,
+                                                     'mac_window': [dict(COUNTS, received=1), None]})
+    assert env['ok'] is True and kept, env
+    assert env['result']['capture']['kernel_stored'] == U64 - 1
+
+
+@pytest.mark.parametrize('ran_ms', [-1, 10001, U64, 10 ** 400, 1.5, True, None])
+def test_a_sampled_run_time_past_the_calls_own_bound_is_refused(tmp_path, monkeypatch, ran_ms):
+    # the call's timeout_ms is 5000: the relay waits 10 s for its answer, so no sample of it ran longer
+    env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'ran_ms': ran_ms})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+
+
+def test_a_sampled_run_time_within_the_calls_own_bound_is_taken(tmp_path, monkeypatch):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'ran_ms': 10000})
+    assert env['ok'] is True and kept, env
+
+
+def test_every_end_the_sdk_reports_is_the_catalogs():
+    from rtl8814au._capture import session
+    from rtl8814au.manifest import load
+    assert sorted(session.ENDED) == sorted(load().schemas['CaptureReport']['properties']['ended']['enum'])
+
+
+@pytest.mark.parametrize('ended', ['bogus', 'x' * 1500, None, 7])
+def test_a_sampled_end_no_sample_gives_is_refused(tmp_path, monkeypatch, ended):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'ended': ended})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+def engine_with(**change):
+    engine = dict(sample_doc(ROW)['engine'], **change)
+    return dict((k, v) for k, v in engine.items() if v != 'DROP')
+
+
+@pytest.mark.parametrize('engine', [
+    lambda: {}, lambda: engine_with(bogus='c'), lambda: engine_with(harvest='fortran'),
+    lambda: engine_with(c_extension='maybe'), lambda: engine_with(c_extension_version=7),
+    lambda: engine_with(writer='DROP'), lambda: 'c'], ids=['empty', 'extra', 'job', 'c_extension', 'version-type',
+                                                         'missing', 'not-object'])
+def test_a_sampled_engine_the_sdk_never_reports_is_refused(tmp_path, monkeypatch, engine):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, fields={'engine': engine()})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+
+
+@pytest.mark.parametrize('reason', ['r', 'x' * 5000, 'the MAC counted no frame received intact while the capture ran'])
+def test_a_sampled_mac_reason_not_the_sdks_own_for_its_code_is_refused(tmp_path, monkeypatch, reason):
+    env, kept = sampled(tmp_path, monkeypatch, ROW, {'mac_window': [None, {'code': 'not_read', 'reason': reason}]})
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept, env
+    assert len(env['error']['message']) < 300
+
+
+def test_the_radio_hosts_own_words_in_a_sample_are_cut_at_the_stated_length(tmp_path, monkeypatch):
+    from rtl8814au._capture import macrx, session
+    why = macrx.unavailable('no_ethtool', 'd' * 5000)
+    env, kept = sampled(tmp_path, monkeypatch, ROW, {'mac_window': [None, why]},
+                        fields={'engine': engine_with(c_extension_version='v' * 5000)})
+    assert env['ok'] is True and kept, env
+    report = env['result']['capture']
+    said = report['completeness_unavailable']
+    assert said['code'] == 'no_ethtool' and said['reason'].startswith(macrx.unavailable('no_ethtool')['reason'])
+    assert len(said['reason']) <= len(macrx.unavailable('no_ethtool')['reason']) + session.HOST_TEXT_MOST + 20
+    assert said['reason'].endswith('... (cut))')
+    assert len(report['engine']['c_extension_version']) <= session.HOST_TEXT_MOST + 10
+
+
+@pytest.mark.parametrize('result', [{'n': 10 ** 400}, {'n': U64}, {'n': float('inf')}, {'n': float('nan')},
+                                    {'rows': [{'v': -(1 << 63) - 1}]}],
+                         ids=['10**400', '2**64', 'inf', 'nan', 'below-int64'])
+def test_a_relayed_answer_with_a_number_no_counter_holds_is_refused(tmp_path, monkeypatch, result):
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(result))
+    (tmp_path / 'answers.json').write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, 'iface.list', {}, [])
+    assert env['ok'] is False and env['error']['code'] == 'permission', env
+
+
+def test_a_relayed_answer_with_numbers_a_counter_holds_is_taken(tmp_path, monkeypatch):
+    result = {'n': U64 - 1, 'm': -(1 << 63), 'f': 0.5}
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(result))
+    (tmp_path / 'answers.json').write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, 'iface.list', {}, [])
+    assert env['ok'] is True and env['result'] == result, env
+
+
+# a relayed capture's report is the radio host's word about the ring: held to the catalog's CaptureReport and to
+# the same bounds as a sample's numbers and words
+@pytest.mark.parametrize('change', [
+    {'kernel_stored': U64}, {'frames_returned': 10 ** 400}, {'mac_received': U64}, {'completeness': float('inf')},
+    {'ended': 'bogus'}, {'ended': 'x' * 1500}, {'cut': -1}, {'engine': {}}, {'accounting': 'complete'},
+    {'completeness_unavailable': {'code': 'not_read', 'reason': 'r'}}, {'duration_ms': 1.5}, 'DROP-ended'],
+    ids=['stored-2**64', 'returned-10**400', 'mac-2**64', 'completeness-inf', 'ended', 'ended-long', 'cut-negative',
+         'engine', 'accounting', 'reason', 'duration-float', 'missing'])
+def test_a_relayed_capture_report_no_capture_gives_is_refused(tmp_path, monkeypatch, change):
+    mine = str(tmp_path / 'mine.pcapng')
+    report = honest_report()
+    if change == 'DROP-ended':
+        del report['ended']
+    else:
+        report.update(change)
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(capture_result(mine, 0, len(honest_header()), report)))
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine),
+                            [{'do': 'create', 'path': mine, 'header': b64(honest_header())}, {'do': 'close'}])
+    assert env['ok'] is False and env['error']['code'] == 'permission', env
+    assert len(env['error']['message']) < 300
+
+
+def test_a_relayed_capture_reports_own_words_are_cut_at_the_stated_length(tmp_path, monkeypatch):
+    from rtl8814au._capture import macrx, session
+    mine = str(tmp_path / 'mine.pcapng')
+    report = dict(honest_report(), completeness_unavailable=macrx.unavailable('no_ethtool', 'd' * 5000),
+                  completeness=None, mac_received=None, mac_fifo_dropped=None, mac_reads=None)
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(capture_result(mine, 0, len(honest_header()), report)))
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine),
+                            [{'do': 'create', 'path': mine, 'header': b64(honest_header())}, {'do': 'close'}])
+    assert env['ok'] is True, env
+    reason = env['result']['capture']['completeness_unavailable']['reason']
+    assert reason.endswith('... (cut))') and len(reason) < 400 + session.HOST_TEXT_MOST
 
 
 def test_a_heard_frame_row_the_ring_never_delivers_is_refused():

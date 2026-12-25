@@ -28,8 +28,8 @@ from operator import length_hint
 from . import _impl, _py, bpf
 from .backend import PacketBackend
 from ._py import RingCorrupt
-from .frame import (BadTally, CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count,
-                    no_signal_of)
+from .frame import (HOST_TEXT_MOST, U64, BadTally, CaptureFile, CaptureReport, PyFrame, SampleResult,  # noqa: F401
+                    Tally, host_text, no_signal_count, no_signal_of, reason_of)
 from .ring import Ring, ViewHeld
 from .. import pcap
 from ..errors import CaptureError, Rtl8814auError
@@ -171,19 +171,49 @@ class Harvest(object):
 _HARVEST_KEYS = ('$harvest', 'frames', 'tally', 'ended', 'ran_ms', 'store', 'engine', 'payload')
 
 
-def finish_sample(doc):
+# every end a capture or a sample reports (the catalog's CaptureReport.ended), and the values of a CaptureEngine
+ENDED = ('max_frames', 'timeout', 'duration', 'max_bytes', 'iface_down', 'interrupted')
+C_EXTENSION = ('present', 'absent', 'present-but-disabled')
+JOB_ENGINES = ('c', 'python')
+
+
+def checked_engine(engine):
+    """ENGINE, a radio host's CaptureEngine, held to the keys and values engine_info() gives, its version (the
+    radio host's words) cut at HOST_TEXT_MOST. As taken; anything else raises BadTally."""
+    keys = set(_impl.engine_info())
+    if not isinstance(engine, dict) or set(engine) != keys:
+        raise BadTally('the engine is not the %d fields the SDK reports' % len(keys))
+    version = engine['c_extension_version']
+    if (engine['c_extension'] not in C_EXTENSION or not (version is None or isinstance(version, str))
+            or any(engine[k] not in JOB_ENGINES for k in keys - {'c_extension', 'c_extension_version'})):
+        raise BadTally('the engine names a value the SDK never reports')
+    return dict(engine, c_extension_version=None if version is None else host_text(version))
+
+
+def checked_report(report):
+    """REPORT, a radio host's CaptureReport already held to the catalog's schema, with its words held to the
+    SDK's own: the engine as checked_engine() takes it, the reason of completeness_unavailable as reason_of(),
+    and no filter (a capture is never filtered). As taken; anything else raises BadTally."""
+    if report['filter'] is not None:
+        raise BadTally('a capture of the SDK is never filtered')
+    why = report['completeness_unavailable']
+    return dict(report, engine=checked_engine(report['engine']),
+                completeness_unavailable=None if why is None else reason_of(why))
+
+
+def finish_sample(doc, most_ms=None):
     """The SampleResult of a Harvest's wire form DOC: its frames decoded here, the report counted here from the
     radio host's numbers, exactly as _sample() builds it from the ring. A row no ring delivers raises BadRow, and
-    numbers or fields no sample gives raise BadTally."""
+    numbers or fields no sample gives raise BadTally: a run time past MOST_MS (the call's own bound) among them."""
     if not isinstance(doc, dict) or set(doc) != set(_HARVEST_KEYS):
         raise BadTally('the sample is not the %d fields a harvest carries' % len(_HARVEST_KEYS))
-    if not (isinstance(doc['ended'], str) and type(doc['ran_ms']) is int and doc['ran_ms'] >= 0
-            and doc['store'] in ('full', 'radiotap') and isinstance(doc['engine'], dict)
-            and type(doc['payload']) is bool):
-        raise BadTally('the sample\'s ended, ran_ms, store, engine or payload is not one a sample gives')
+    ran, most = doc['ran_ms'], U64 - 1 if most_ms is None else most_ms
+    if not (doc['ended'] in ENDED and type(ran) is int and 0 <= ran <= most
+            and doc['store'] in ('full', 'radiotap') and type(doc['payload']) is bool):
+        raise BadTally('the sample\'s ended, ran_ms, store or payload is not one a sample gives')
     frames = frames_of(doc['frames'])
     # the engine names the host that ran each part: the harvest the radio host's, the parser this one's
-    engine = dict(doc['engine'], parser=_impl.engine_info()['parser'])
+    engine = dict(checked_engine(doc['engine']), parser=_impl.engine_info()['parser'])
     return sample_result(frames, Tally.from_json(doc['tally']), doc['ended'], doc['ran_ms'], doc['store'],
                          engine, doc['payload'])
 

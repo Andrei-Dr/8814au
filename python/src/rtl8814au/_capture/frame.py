@@ -288,13 +288,13 @@ class Tally(object):
             raise BadTally('the ring numbers are not the %d a ring counts' % len(cls.__slots__))
         for key in cls._COUNTS:
             if not _whole(doc[key]):
-                raise BadTally('%s %.24r is not a whole number of 0 or more' % (key, doc[key]))
+                raise BadTally('%s %.24r is not a whole number of 0 to 2**64 - 1' % (key, doc[key]))
         if doc['accounting'] not in cls._ACCOUNTING:
             raise BadTally('accounting %.24r is not %s' % (doc['accounting'], ' or '.join(cls._ACCOUNTING)))
         if doc['netdev_rx_dropped'] is not None and not _whole(doc['netdev_rx_dropped']):
-            raise BadTally('netdev_rx_dropped %.24r is not a whole number of 0 or more, or null'
+            raise BadTally('netdev_rx_dropped %.24r is not a whole number of 0 to 2**64 - 1, or null'
                            % (doc['netdev_rx_dropped'],))
-        _check_mac_window(doc['mac_window'])
+        doc = dict(doc, mac_window=_check_mac_window(doc['mac_window']))
         self = cls()
         for key in cls.__slots__:
             setattr(self, key, doc[key])
@@ -305,16 +305,28 @@ class BadTally(ValueError):
     """Ring numbers that came from the radio host are not ones a closed ring counts."""
 
 
+# The most of the radio host's own words a report carries (a reason's detail, the helper's version): as much as
+# the relay names of a JSON-RPC error's text. Longer text is cut, and marked cut.
+HOST_TEXT_MOST = 200
+U64 = 1 << 64          # a ring or MAC counter is 64-bit at most (the ethtool -S totals are u64)
+
+
+def host_text(text, most=HOST_TEXT_MOST):
+    """TEXT, words of the radio host's own, cut to MOST characters (marked when cut)."""
+    return text if len(text) <= most else text[:most] + '... (cut)'
+
+
 def _whole(v):
-    return type(v) is int and v >= 0
+    return type(v) is int and 0 <= v < U64
 
 
 def _check_mac_window(win):
     """WIN, the MAC's receive counts as they crossed the line, as macrx.window() answers them: ({received,
-    fifo_dropped, reads}, None) with whole numbers of 0 or more, or (None, {code, reason}) with a code of
-    macrx.CODES; None (no close counted) is taken too. Anything else raises BadTally."""
+    fifo_dropped, reads}, None) with 64-bit counts, or (None, {code, reason}) with a code of macrx.CODES and the
+    SDK's own reason for it (its detail, the radio host's words, cut at HOST_TEXT_MOST); None (no close counted)
+    is taken too. The window as it is taken; anything else raises BadTally."""
     if win is None:
-        return
+        return None
     if not isinstance(win, (list, tuple)) or len(win) != 2:
         raise BadTally('the MAC receive counts are not [counts, reason]')
     counts, why = win
@@ -324,10 +336,24 @@ def _check_mac_window(win):
     if counts is not None:
         keys = ('received', 'fifo_dropped', 'reads')
         if not isinstance(counts, dict) or set(counts) != set(keys) or not all(_whole(counts[k]) for k in keys):
-            raise BadTally('the MAC receive counts are not whole numbers of 0 or more for %s' % ', '.join(keys))
-    elif (not isinstance(why, dict) or set(why) != {'code', 'reason'} or why['code'] not in macrx.CODES
-          or not isinstance(why['reason'], str)):
+            raise BadTally('the MAC receive counts are not whole numbers of 0 to 2**64 - 1 for %s'
+                           % ', '.join(keys))
+        return win
+    return [None, reason_of(why)]
+
+
+def reason_of(why):
+    """WHY, a radio host's {code, reason} of macrx: its code one of macrx.CODES and its reason the SDK's own for
+    that code, alone or with a detail in parentheses (cut at HOST_TEXT_MOST). As taken; else BadTally."""
+    if (not isinstance(why, dict) or set(why) != {'code', 'reason'} or why['code'] not in macrx.CODES
+            or not isinstance(why['reason'], str)):
         raise BadTally('the MAC receive counts carry no reason of %s' % ', '.join(macrx.CODES))
+    own, said = macrx.unavailable(why['code'])['reason'], why['reason']
+    if said == own:
+        return {'code': why['code'], 'reason': own}
+    if not (said.startswith(own + ' (') and said.endswith(')')):
+        raise BadTally('the reason given for %s is not the SDK\'s own' % why['code'])
+    return macrx.unavailable(why['code'], host_text(said[len(own) + 2:-1]))
 
 
 def no_signal_of(frames, ampdu):
