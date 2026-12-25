@@ -122,6 +122,28 @@ def test_a_command_asks_for_an_ack_and_answers_the_reply_before_it():
     tx.close()
 
 
+def test_a_socket_whose_setup_fails_is_closed_and_the_error_raised():
+    for step in ('bind', 'setsockopt'):
+        s = Sock()
+
+        def refuse(*args):
+            raise OSError(errno.EPERM, 'refused')
+        setattr(s, step, refuse)
+        with pytest.raises(OSError):
+            frame_tx(s)
+        assert s.log[-1] == ('close',), (step, s.log)
+
+
+def test_a_request_answered_by_the_ack_alone_answers_no_reply():
+    # nl80211_tx_mgmt with DONT_WAIT_FOR_ACK: no reply naming a cookie, only the ACK
+    s = Sock(lambda req: [ack(seq_of(req))])
+    tx = frame_tx(s)
+    attrs = {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_FRAME': OPAQUE, 'NL80211_ATTR_DONT_WAIT_FOR_ACK': True}
+    assert tx.request('NL80211_CMD_FRAME', attrs, soon()) == []
+    assert tx.statuses == {}
+    tx.close()
+
+
 def test_each_request_has_its_own_sequence_number():
     s = Sock(lambda req: [ack(seq_of(req))])
     tx = frame_tx(s)
