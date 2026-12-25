@@ -6224,3 +6224,131 @@ perl s/#define RTW_STBC_CAP_BITS\t\(BIT0 \| BIT1 \| BIT4 \| BIT5\)/#define RTW_S
 mutant regression 3169 (stbc-cap.rules): the dropped STBC bits are noted at a level a default build does not print again
 file os_dep/linux/os_intfs.c
 perl s/pr_notice_once\("%s: rtw_stbc_cap=0x%x: /pr_debug("%s: rtw_stbc_cap=0x%x: /
+
+mutant regression 3300 (ap-restore.rules): the restore starts a BSS on every interface in AP or mesh mode again, one never started included
+file core/rtw_ap.c
+perl s/\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n\n(\tset_channel_bwmode\(padapter, pmlmeext->cur_channel)/$1/
+
+mutant regression 3301 (ap-restore.rules): the restore tunes the stored channel before it asks whether a BSS was started
+file core/rtw_ap.c
+perl s/(\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n)\n(\tset_channel_bwmode\([^\n]*\n)/$2\n$1/
+
+mutant regression 3302 (ap-restore.rules): the restore asks bstart_bss, which a BSS whose beacon carries a WPS element never sets
+file core/rtw_ap.c
+perl s/\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;/\tif (!pmlmeext->bstart_bss)\n\t\treturn;/
+
+mutant regression 3303 (resume-down.rules): the resume opens every interface again, a down one included
+file os_dep/linux/os_intfs.c
+perl s/\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n//
+
+mutant regression 3304 (resume-down.rules): a down interface is opened and only its carrier and queues are left off
+file os_dep/linux/os_intfs.c
+perl s/(\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n)\n(\tRTW_INFO\("bkeepfwalive[^\n]*\n\tif \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{\n(\t\t[^\n]*\n)+\t\}\n)/$2\n$1/
+
+mutant regression 3305 (resume-down.rules): the resume asks the adapter's loaded flag, which the suspend's unload cleared: no interface comes back up
+file os_dep/linux/os_intfs.c
+perl s/\tif \(!netif_running\(pnetdev\)\) \{/\tif (!padapter->bup) {/
+
+mutant regression 3306 (usb-tx-status.rules): every failed transfer the driver did not unlink marks the adapter removed again
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tif \(cls == RTW_USB_TX_GONE\) \{/\t\tif (cls != RTW_USB_TX_STOPPED) {/
+
+mutant regression 3307 (usb-tx-status.rules): a failed transfer is counted and then marks the adapter removed
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\tWRITE_ONCE\(pxmitpriv->tx_urb_err_last, -purb->status\);\n)/$1\t\trtw_set_surprise_removed(padapter);\n/
+
+mutant regression 3308 (usb-tx-status.rules): a host controller that shuts down marks the adapter removed instead of stopping the driver
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\trtw_set_drv_stopped\(padapter\);/\t\t\t\trtw_set_surprise_removed(padapter);/
+
+mutant regression 3309 (usb-tx-status.rules): a failed transfer is not counted
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tATOMIC_INC\(cls == RTW_USB_TX_STALL[^\n]*\n//
+
+mutant regression 3310 (usb-tx-status.rules): the class is taken of a fixed status, not the URB's
+file os_dep/linux/usb_ops_linux.c
+perl s/cls = rtw_usb_tx_status_class\(purb->status\);/cls = rtw_usb_tx_status_class(-EPROTO);/
+
+mutant regression 3311 (usb-tx-status.rules): a device that is gone is only counted: its completion goes on as for a failed transfer
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\t\t\tRTW_INFO\("bSurpriseRemoved=TRUE\\n"\);\n\t\t\t\}\n)\t\t\tgoto check_completion;\n/$1/
+
+mutant regression 3320 (fw-download.rules): the LLT poll tests the value read before the write again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\ttmp1byte = rtw_read8\(Adapter, REG_AUTO_LLT_8814A\);\n(\t\tif \(!\(tmp1byte & BIT0\)\)\n)/$1/
+
+mutant regression 3321 (fw-download.rules): the LLT poll busy-waits between reads
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\trtw_usleep_os\(LLT_8814A_POLL_US\);/\t\trtw_mdelay_os(1);/
+
+mutant regression 3322 (fw-download.rules): an LLT init that did not finish in the time fails the bring-up
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(FUNC_ADPT_ARG\(Adapter\), LLT_8814A_POLL_MAX, tmp1byte\);\n)\treturn _SUCCESS;/$1\treturn _FAIL;/
+
+mutant regression 3323 (fw-download.rules): the result of a DMEM copy is dropped again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(!(IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_DMEM_3081[^\n]*\))\) \{\n\t\t\tRTW_ERR\([^\n]*\n[^\n]*\n\t\t\tgoto restore;\n\t\t\}\n/\t\t$1;\n/
+
+mutant regression 3324 (fw-download.rules): the result of an IMEM copy is dropped again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(!(IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_IMEM_3081[^\n]*\))\) \{\n\t\t\tRTW_ERR\([^\n]*\n[^\n]*\n\t\t\tgoto restore;\n\t\t\}\n/\t\t$1;\n/
+
+mutant regression 3325 (fw-download.rules): a DMEM part that did not reach the reserved page leaves the beacon registers as the upload set them
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(the DMEM part at offset %u \(%u bytes\) did not reach the reserved page\\n",\n\t\t\t\tpkt_offset, filesize_ram_block\);\n)\t\t\tgoto restore;/$1\t\t\treturn _FAIL;/
+
+mutant regression 3326 (fw-download.rules): an upload that went through answers _FAIL
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\n\tret = _SUCCESS;\n/\n/
+
+mutant regression 3327 (fw-download.rules): the download drops the upload's result again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\trtStatus = HalROMDownloadFWRSVDPage8814A\(/\t\tHalROMDownloadFWRSVDPage8814A(/
+
+mutant regression 3328 (fw-download.rules): a failed upload is tried again with no bound
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(rtStatus == _SUCCESS \|\| attempt >= FWDL_8814A_RETRY_MAX\)/\t\tif (rtStatus == _SUCCESS)/
+
+mutant regression 3329 (fw-download.rules): a retry is not counted
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tpHalData->fw_dl_retries\+\+;\n//
+
+mutant regression 3330 (fw-download.rules): a failed upload still waits 5 s for the CPU
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\tif \(rtStatus == _SUCCESS\)\n\t\trtStatus = _FWFreeToGo8814A\(Adapter\);/\trtStatus = _FWFreeToGo8814A(Adapter);/
+
+mutant regression 3331 (fw-download.rules): an image of no length is a success again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(RTW_ERR\("Firmware size:%u\\n", pFirmware->ulFwLength\);\n)\t\trtStatus = _FAIL;\n/$1/
+
+mutant regression 3332 (fw-download.rules): a firmware that did not start is logged at the info level again
+file hal/rtl8814a/usb/usb_halinit.c
+perl s/\t\t\tRTW_ERR\(FUNC_ADPT_FMT": the firmware did not start/\t\t\tRTW_INFO(FUNC_ADPT_FMT": the firmware did not start/
+
+mutant regression 3333 (fw-download.rules): the download's time is not kept
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\tpHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);\n//
+
+mutant regression 3334 (fw-download.rules): a header whose sizes do not add up leaves the beacon registers as the upload set them
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len\);\n)\t\tgoto restore;/$1\t\treturn _FAIL;/
+
+mutant regression 3335 (hiq-chk.rules): the next look at the high queue is queued with no wait
+file core/rtw_cmd.c
+perl s/\t\trtw_usleep_os\(RTW_HIQ_CHK_WAIT_US\);\n//
+
+mutant regression 3336 (hiq-chk.rules): the wait ahead of the next look is taken under the xmit lock
+file core/rtw_cmd.c
+perl s/(\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n\n\t\/\*\n\t \* The hardware's queue still holds frames)/\trtw_usleep_os(RTW_HIQ_CHK_WAIT_US);\n$1/; s/(\tif \(again\) \{\n)\t\trtw_usleep_os\(RTW_HIQ_CHK_WAIT_US\);\n/$1/
+
+mutant regression 3337 (hiq-chk.rules): a look queues the next one through the start, which its own claim refuses: the chain ends with frames in the queue
+file core/rtw_cmd.c
+perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn;/\t\tif (rtw_chk_hi_queue_cmd(padapter) == _SUCCESS)\n\t\t\treturn;/
+
+mutant regression 3338 (hiq-chk.rules): a look lets go of the claim it handed on: a group release starts a second chain
+file core/rtw_cmd.c
+perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn;\n/\t\trtw_chk_hi_queue_enqueue(padapter);\n/
+
+mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
+file core/rtw_cmd.c
+perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//

@@ -358,6 +358,8 @@ typedef struct hal_com_data {
 	u16	FirmwareSignature;
 	u8	RegFWOffload;
 	u8	bFWReady;
+	u32	fw_dl_ms;	/* how long the last firmware download took, its retries included */
+	u32	fw_dl_retries;	/* uploads run again after a failed one, since the probe */
 	u8	bBTFWReady;
 	u8	fw_ractrl;
 	u8	LastHMEBoxNum;	/* H2C - for host message to fw */

@@ -262,7 +262,7 @@ struct evt_priv {
 };
 
 struct cmd_priv {
-	int cmd_queue_sema, start_cmdthread_sema, sctx_mutex, c2h_pending;
+	int cmd_queue_sema, start_cmdthread_sema, sctx_mutex, c2h_pending, hiq_chk_pending;
 	_queue cmd_queue;
 	u8 cmd_seq;
 	u8 *cmd_buf, *cmd_allocated_buf, *rsp_buf, *rsp_allocated_buf;
@@ -313,6 +313,8 @@ struct xmit_priv {
 	int txirp_cnt, beq_cnt, bkq_cnt, viq_cnt, voq_cnt;
 	int tx_frag_drop;	/* ATOMIC_T in the driver; ATOMIC_SET here is a plain store */
 	int tx_inject_req_ignored;
+	int tx_urb_err_transient, tx_urb_err_stall;	/* ATOMIC_T in the driver */
+	unsigned int tx_urb_err_last;
 };
 
 struct recv_buf {

@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_chplan_rules.h>
+#include <rtw_hiq_chk.h>
 
 #ifndef DBG_CMD_EXECUTE
 	#define DBG_CMD_EXECUTE 0
@@ -68,6 +69,7 @@ sint	_rtw_init_cmd_priv(struct	cmd_priv *pcmdpriv)
 
 	_rtw_mutex_init(&pcmdpriv->sctx_mutex);
 	ATOMIC_SET(&pcmdpriv->c2h_pending, 0);
+	ATOMIC_SET(&pcmdpriv->hiq_chk_pending, 0);
 exit:
 
 
@@ -478,6 +480,9 @@ static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 			ATOMIC_DEC(&adapter->cmdpriv.c2h_pending);
 			rtw_rx_drop(&adapter->recvpriv, RTW_RX_SKIP_C2H_QUEUE);
 		}
+		/* a look at the high queue: its chain ends here, the next group release starts one (rtw_hiq_chk.h) */
+		if (extra_parm->ec_id == CHECK_HIQ_WK_CID)
+			rtw_hiq_chk_release(&adapter->cmdpriv.hiq_chk_pending);
 		/* its buffer is its own; rtw_free_cmd_obj() frees only the parameters */
 		if (extra_parm->pbuf && extra_parm->size > 0) {
 			rtw_mfree(extra_parm->pbuf, extra_parm->size);
@@ -5203,7 +5208,16 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force)
  * TIM is rebuilt from the map in the same hold, where no sender changes the
  * map meanwhile. The hardware's queue is waited for ahead of the hold, and a
  * second look is asked for behind it.
+ *
+ * The one way in is the CHECK_HIQ_WK_CID dispatch of rtw_drvextra_cmd_hdl()
+ * in the command thread (the look is always queued, never run in its
+ * caller): no lock is held, and the handler may sleep, as its wait for the
+ * hardware's queue above does. The look holds its chain's claim
+ * (rtw_hiq_chk.h): it hands it on to the next look it queues, or lets go
+ * of it.
  */
+static u8 rtw_chk_hi_queue_enqueue(_adapter *padapter);
+
 static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 {
 	_irqL irqL;
@@ -5216,7 +5230,7 @@ static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 
 	psta_bmc = rtw_get_bcmc_stainfo(padapter);
 	if (!psta_bmc)
-		return;
+		goto end;
 
 	rtw_hal_get_hwreg(padapter, HW_VAR_CHK_HI_QUEUE_EMPTY, &empty);
 
@@ -5246,11 +5260,41 @@ static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 
 	_exit_critical_bh(&pxmitpriv->lock, &irqL);
 
-	if (again)
-		rtw_chk_hi_queue_cmd(padapter);
+	/*
+	 * The hardware's queue still holds frames: the next look comes after
+	 * a wait, from the tail of the command queue, so the commands queued
+	 * meanwhile run first. The chain keeps its claim: a group release in
+	 * between starts none. It ends only on an empty queue, or when its
+	 * look cannot be queued or run.
+	 */
+	if (again) {
+		rtw_usleep_os(RTW_HIQ_CHK_WAIT_US);
+		if (rtw_chk_hi_queue_enqueue(padapter) == _SUCCESS)
+			return;
+	}
+end:
+	rtw_hiq_chk_release(&padapter->cmdpriv.hiq_chk_pending);
 }
 
+/*
+ * The start of a chain of looks, after a group release (chk_bmc_sleepq_hdl()):
+ * none while a look is queued or running, which sees what this release
+ * queued (rtw_hiq_chk.h).
+ */
 u8 rtw_chk_hi_queue_cmd(_adapter *padapter)
+{
+	if (!rtw_hiq_chk_claim(&padapter->cmdpriv.hiq_chk_pending))
+		return _SUCCESS;
+
+	if (rtw_chk_hi_queue_enqueue(padapter) != _SUCCESS) {
+		rtw_hiq_chk_release(&padapter->cmdpriv.hiq_chk_pending);
+		return _FAIL;
+	}
+	return _SUCCESS;
+}
+
+/* queue one look; the caller holds the chain's claim */
+static u8 rtw_chk_hi_queue_enqueue(_adapter *padapter)
 {
 	struct cmd_obj	*ph2c;
 	struct drvextra_cmd_parm	*pdrvextra_cmd_parm;

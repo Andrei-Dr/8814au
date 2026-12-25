@@ -1,0 +1,22 @@
+# The restore of an access point after the chip was initialized again (a
+# system resume, a silent reset): rtw_ap_restore_network() is chosen by the
+# interface's mode alone, and an interface is in AP mode from the mode change
+# on, long before user space starts a BSS on it. The restore starts a BSS
+# (rtw_startbss_cmd(), whose handler runs start_bss_network() for an
+# interface in the AP state the mode command just set) only where one was
+# started before the chip went down: the interface's linked state
+# (MLME_IS_ASOC()), which the start of a BSS sets when it completes
+# (rtw_indicate_connect() at the end of rtw_check_beacon_data(), with or
+# without a WPS element in the beacon) and a stop clears
+# (rtw_indicate_disconnect() of the mode change), and which a suspend keeps;
+# the reset path asks the same state before it gets here
+# (sreset_start_adapter()). An interface without one gets its mode back, as
+# before the suspend, and nothing else: no channel, no start, no keys, no
+# stations (it has none).
+
+rule an AP or mesh interface that is restored starts a BSS only where one was started: one never started gets its mode back and nothing else
+in core/rtw_ap.c rtw_ap_restore_network
+guard if \(!MLME_IS_ASOC\(padapter\)\) => return; before set_channel_bwmode\(padapter, pmlmeext->cur_channel, pmlmeext->cur_ch_offset, pmlmeext->cur_bwmode\);
+guard if \(!MLME_IS_ASOC\(padapter\)\) => return; before rtw_startbss_cmd\(padapter, RTW_CMDF_DIRECTLY\);
+order rtw_setopmode_cmd\(.*\); => if \(!MLME_IS_ASOC\(padapter\)\) => rtw_startbss_cmd\(padapter, RTW_CMDF_DIRECTLY\);
+count 1 MLME_IS_ASOC\(

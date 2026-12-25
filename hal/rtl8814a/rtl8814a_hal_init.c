@@ -68,6 +68,10 @@ Hal_InitEfuseVars_8814A(
 }
 
 
+/* the LLT auto-init poll: at most LLT_8814A_POLL_MAX reads, LLT_8814A_POLL_US apart (about 100 ms in all) */
+#define LLT_8814A_POLL_MAX	100
+#define LLT_8814A_POLL_US	1000
+
 s32 InitLLTTable8814A(
 		PADAPTER	Adapter
 )
@@ -75,20 +79,27 @@ s32 InitLLTTable8814A(
 	/* Auto-init LLT table ( Set REG:0x208[BIT0] ) */
 	/* Write 1 to enable HW init LLT, driver need polling to 0 meaning init success */
 	u8		tmp1byte = 0, testcnt = 0;
-	s32	Status = _SUCCESS;
 
 	tmp1byte = rtw_read8(Adapter, REG_AUTO_LLT_8814A);
 	rtw_write8(Adapter, REG_AUTO_LLT_8814A, tmp1byte | BIT0);
-	while (tmp1byte & BIT0) {
+	/*
+	 * The poll reads the register after the write: the value read before
+	 * it says nothing of the init the write starts. The bring-up runs in
+	 * process context (each read is a USB control transfer, which sleeps),
+	 * so the wait between reads sleeps too. A table that is not done in
+	 * the time is an error in the log, and the bring-up goes on, as it did
+	 * when nothing waited: the firmware download after it tells whether
+	 * the chip took it.
+	 */
+	while (testcnt++ < LLT_8814A_POLL_MAX) {
 		tmp1byte = rtw_read8(Adapter, REG_AUTO_LLT_8814A);
-		rtw_mdelay_os(100);
-		testcnt++;
-		if (testcnt > 100) {
-			Status = _FAIL;
-			break;
-		}
+		if (!(tmp1byte & BIT0))
+			return _SUCCESS;
+		rtw_usleep_os(LLT_8814A_POLL_US);
 	}
-	return Status;
+	RTW_ERR(FUNC_ADPT_FMT": the LLT table's auto-init did not finish in %u reads (0x%02x)\n",
+		FUNC_ADPT_ARG(Adapter), LLT_8814A_POLL_MAX, tmp1byte);
+	return _SUCCESS;
 }
 
 #ifdef CONFIG_WOWLAN
@@ -465,7 +476,7 @@ SetDownLoadFwRsvdPagePkt_8814A(
 }
 
 
-void
+s32
 HalROMDownloadFWRSVDPage8814A(
 		PADAPTER	Adapter,
 		const void			*buffer,
@@ -485,6 +496,7 @@ HalROMDownloadFWRSVDPage8814A(
 	u32 txpktbuf_bndy = 0;
 	u32	BeaconHeaderInTxPacketBuf = 0, MEMOffsetInTxPacketBuf  = 0;
 	u8 bcn_ctrl = rtw_read8(Adapter, REG_BCN_CTRL);
+	s32 ret = _FAIL;
 
 	/* Set REG_CR bit 8. DMA beacon by SW. */
 	u1bTmp = rtw_read8(Adapter, REG_CR_8814A + 1);
@@ -522,16 +534,16 @@ HalROMDownloadFWRSVDPage8814A(
 	iram_pkt_size = (u32)GET_FIRMWARE_HDR_IRAM_SZ_3081(pbuffer);
 	/* each section within the image before they are added: the sum cannot wrap */
 	if (dmem_pkt_size > Len || iram_pkt_size > Len) {
-		RTW_INFO("ERROR: Fw Hdr dmem %u or iram %u exceeds the fw size %u!!\n", dmem_pkt_size, iram_pkt_size, Len);
-		return;
+		RTW_ERR("firmware header: dmem %u or iram %u exceeds the image size %u\n", dmem_pkt_size, iram_pkt_size, Len);
+		goto restore;
 	}
 	dmem_pkt_size += (u32)FW_CHKSUM_DUMMY_SZ;
 	iram_pkt_size += (u32)FW_CHKSUM_DUMMY_SZ;
 
 	if (dmem_pkt_size + iram_pkt_size + FWHeaderSize != Len) {
-		RTW_INFO("ERROR: Fw Hdr size do not match the real fw size!!\n");
-		RTW_INFO("dmem_pkt_size = %d, iram_pkt_size = %d,FWHeaderSize = %d, Len = %d!!\n", dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len);
-		return;
+		RTW_ERR("firmware header: dmem %u, iram %u and the header's %u bytes do not add up to the image size %u\n",
+			dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len);
+		goto restore;
 	}
 	RTW_INFO("dmem_pkt_size = %d, iram_pkt_size = %d,FWHeaderSize = %d, Len = %d!!\n", dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len);
 
@@ -569,11 +581,16 @@ HalROMDownloadFWRSVDPage8814A(
 		SetDownLoadFwRsvdPagePkt_8814A(Adapter, pbuffer + FWHeaderSize + pkt_offset, filesize_ram_block);
 		bDownLoadRSVDPageOK = WaitDownLoadRSVDPageOK_3081(Adapter);
 		if (!bDownLoadRSVDPageOK) {
-			RTW_INFO("ERROR: DMEM  bDownLoadRSVDPageOK is false!!\n");
-			return;
+			RTW_ERR("firmware upload: the DMEM part at offset %u (%u bytes) did not reach the reserved page\n",
+				pkt_offset, filesize_ram_block);
+			goto restore;
 		}
 
-		IDDMADownLoadFW_3081(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_DMEM_3081 + pkt_offset, filesize_ram_block, fs, ls);
+		if (!IDDMADownLoadFW_3081(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_DMEM_3081 + pkt_offset, filesize_ram_block, fs, ls)) {
+			RTW_ERR("firmware upload: the copy of the DMEM part at offset %u (%u bytes) failed\n",
+				pkt_offset, filesize_ram_block);
+			goto restore;
+		}
 		dmem_pkt_size -= filesize_ram_block;
 		pkt_offset += filesize_ram_block;
 	}
@@ -603,16 +620,28 @@ HalROMDownloadFWRSVDPage8814A(
 
 		bDownLoadRSVDPageOK = WaitDownLoadRSVDPageOK_3081(Adapter);
 		if (!bDownLoadRSVDPageOK) {
-			RTW_INFO("ERROR: IRAM  bDownLoadRSVDPageOK is false!!\n");
-			return;
+			RTW_ERR("firmware upload: the IMEM part at offset %u (%u bytes) did not reach the reserved page\n",
+				pkt_offset, filesize_ram_block);
+			goto restore;
 		}
 
-		IDDMADownLoadFW_3081(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_IMEM_3081 + pkt_offset, filesize_ram_block, fs, ls);
+		if (!IDDMADownLoadFW_3081(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_IMEM_3081 + pkt_offset, filesize_ram_block, fs, ls)) {
+			RTW_ERR("firmware upload: the copy of the IMEM part at offset %u (%u bytes) failed\n",
+				pkt_offset, filesize_ram_block);
+			goto restore;
+		}
 
 		iram_pkt_size -= filesize_ram_block;
 		pkt_offset += filesize_ram_block;
 	}
+	ret = _SUCCESS;
 
+	/*
+	 * Every way out after the registers above were set comes here: the
+	 * beacon control, 0x422 and CR[8] go back as they were, whether the
+	 * upload went through or not, so that a retry starts from them.
+	 */
+restore:
 	/* restore bcn_ctrl */
 	rtw_write8(Adapter, REG_BCN_CTRL, bcn_ctrl);
 
@@ -632,6 +661,9 @@ HalROMDownloadFWRSVDPage8814A(
 		rtw_write8(Adapter, REG_CR_8814A + 1, (u1bTmp & (~BIT0)));
 	}
 
+	if (ret != _SUCCESS)
+		return ret;
+
 	u1bTmp = rtw_read8(Adapter, REG_8051FW_CTRL_8814A); /* add by gw for flags to show the fw download ok 20130826 */
 	if (u1bTmp & DMEM_CHKSUM_OK) {
 		if (u1bTmp & IMEM_CHKSUM_OK) {
@@ -640,6 +672,7 @@ HalROMDownloadFWRSVDPage8814A(
 			rtw_write8(Adapter, REG_8051FW_CTRL_8814A + 1, (tem | BIT6));
 		}
 	}
+	return ret;
 }
 
 s32
@@ -670,6 +703,9 @@ _FWFreeToGo8814A(
 	u8	FwBuffer8814[FW_SIZE];
 #endif /* CONFIG_FILE_FWIMG */
 
+/* the uploads after a failed one, at most (FirmwareDownload8814A()) */
+#define FWDL_8814A_RETRY_MAX	2
+
 s32
 FirmwareDownload8814A(
 		PADAPTER			Adapter,
@@ -678,6 +714,7 @@ FirmwareDownload8814A(
 {
 	s32	rtStatus = _SUCCESS;
 	u8	write_fw = 0;
+	u32	attempt = 0;
 	systime fwdl_start_time;
 	PHAL_DATA_TYPE	pHalData = GET_HAL_DATA(Adapter);
 
@@ -745,6 +782,7 @@ FirmwareDownload8814A(
 
 	if (pFirmware->ulFwLength == 0) {
 		RTW_ERR("Firmware size:%u\n", pFirmware->ulFwLength);
+		rtStatus = _FAIL;
 		goto exit;
 	}
 
@@ -766,30 +804,46 @@ FirmwareDownload8814A(
 		__FUNCTION__, pHalData->firmware_version, pHalData->firmware_sub_version, pHalData->FirmwareSignature);
 	fwdl_start_time = rtw_get_current_time();
 
-	_FWDownloadEnable_8814A(Adapter, _TRUE);
+	/*
+	 * The upload starts each time from a stopped MCU and a reset DDMA, so
+	 * a failed one can be run again as it stands. One that fails stops at
+	 * its first part that did not reach the chip, in milliseconds; it is
+	 * tried again at most FWDL_8814A_RETRY_MAX times. A failure after all
+	 * of them answers _FAIL at once: the wait for the CPU below is for an
+	 * image that is in the chip.
+	 */
+	while (1) {
+		_FWDownloadEnable_8814A(Adapter, _TRUE);
 
-	_3081Disable8814A(Adapter);/* add by gw 2013026 for disable mcu core */
+		_3081Disable8814A(Adapter);/* add by gw 2013026 for disable mcu core */
 
-	/* DDMA reset, suggest by MAC yodar */
-	u32tmp = rtw_read32(Adapter, REG_CPU_DMEM_CON_8814A);
-	rtw_write32(Adapter, REG_CPU_DMEM_CON_8814A, u32tmp&(~BIT16));
-	rtw_write32(Adapter, REG_CPU_DMEM_CON_8814A, u32tmp | BIT16);
+		/* DDMA reset, suggest by MAC yodar */
+		u32tmp = rtw_read32(Adapter, REG_CPU_DMEM_CON_8814A);
+		rtw_write32(Adapter, REG_CPU_DMEM_CON_8814A, u32tmp&(~BIT16));
+		rtw_write32(Adapter, REG_CPU_DMEM_CON_8814A, u32tmp | BIT16);
 
-	HalROMDownloadFWRSVDPage8814A(Adapter, pFirmwareBuf, FirmwareLen);
+		rtStatus = HalROMDownloadFWRSVDPage8814A(Adapter, pFirmwareBuf, FirmwareLen);
 
-	_3081Enable8814A(Adapter);/* add by gw 2013026 for Enable mcu core */
+		_3081Enable8814A(Adapter);/* add by gw 2013026 for Enable mcu core */
 
-	_FWDownloadEnable_8814A(Adapter, _FALSE);
+		_FWDownloadEnable_8814A(Adapter, _FALSE);
 
-	rtStatus = _FWFreeToGo8814A(Adapter);
-	if (_SUCCESS != rtStatus)
-		goto fwdl_stat;
+		if (rtStatus == _SUCCESS || attempt >= FWDL_8814A_RETRY_MAX)
+			break;
+		attempt++;
+		pHalData->fw_dl_retries++;
+		RTW_WARN(FUNC_ADPT_FMT": the firmware upload failed: retry %u of %u\n",
+			FUNC_ADPT_ARG(Adapter), attempt, FWDL_8814A_RETRY_MAX);
+	}
 
-fwdl_stat:
-	RTW_INFO("FWDL %s. write_fw:%u, %dms\n"
+	if (rtStatus == _SUCCESS)
+		rtStatus = _FWFreeToGo8814A(Adapter);
+
+	pHalData->fw_dl_ms = rtw_get_passing_time_ms(fwdl_start_time);
+	RTW_INFO("FWDL %s. write_fw:%u, %ums\n"
 		 , (rtStatus == _SUCCESS) ? "success" : "fail"
 		 , write_fw
-		 , rtw_get_passing_time_ms(fwdl_start_time)
+		 , pHalData->fw_dl_ms
 		);
 
 exit:

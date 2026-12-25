@@ -2099,6 +2099,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct recv_priv *rx = &self->recvpriv;
 	struct recv_priv *dev_rx __maybe_unused = &GET_PRIMARY_ADAPTER(self)->recvpriv;
 	struct xmit_priv *tx = &self->xmitpriv;
+	/* the device's firmware state: the HAL data is the adapter's, shared by its interfaces */
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(self);
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
 	/* the firmware's rate-adaptation reports as totals, one copy of the record (rtw_ra_rpt.h) */
@@ -6206,6 +6208,19 @@ int rtw_resume_process_normal(_adapter *padapter)
 	rtw_mi_reset_drv_sw(padapter);
 
 	pwrpriv->bkeepfwalive = _FALSE;
+
+	/*
+	 * The kernel keeps the interface's up or down state across the
+	 * suspend, with user space frozen: one that is down now was down at
+	 * the suspend, or never up. The open below would mark it open and
+	 * bring the chip up under it. It stays as after probe instead:
+	 * unloaded, and the next up runs the bring-up. A monitor vif of an
+	 * interface that is down takes no frames (rtw_cfg80211_monitor_if_open()).
+	 */
+	if (!netif_running(pnetdev)) {
+		RTW_PRINT(FUNC_ADPT_FMT" was down at suspend: left down\n", FUNC_ADPT_ARG(padapter));
+		goto exit;
+	}
 
 	RTW_INFO("bkeepfwalive(%x)\n", pwrpriv->bkeepfwalive);
 	if (pm_netdev_open(pnetdev, _TRUE) != 0) {

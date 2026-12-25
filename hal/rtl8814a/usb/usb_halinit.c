@@ -1259,7 +1259,14 @@ u32 rtl8814au_hal_init(PADAPTER Adapter)
 	if (Adapter->registrypriv.mp_mode == 0) {
 		status = FirmwareDownload8814A(Adapter, _FALSE);
 		if (status != _SUCCESS) {
-			RTW_INFO("%s: Download Firmware failed!!\n", __FUNCTION__);
+			/*
+			 * The interface comes up without a firmware, as it did:
+			 * the firmware's rate control, power save and reports
+			 * do not work until the next bring-up of the chip (a
+			 * replug or a module reload).
+			 */
+			RTW_ERR(FUNC_ADPT_FMT": the firmware did not start: the interface runs without it\n",
+				FUNC_ADPT_ARG(Adapter));
 			pHalData->bFWReady = _FALSE;
 			pHalData->fw_ractrl = _FALSE;
 			/* return status; */

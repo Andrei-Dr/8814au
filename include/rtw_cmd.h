@@ -65,6 +65,8 @@ struct cmd_priv {
 	/* u8 cmdthd_running; */
 	/* firmware reports queued as commands and not yet run or dropped: rtw_c2h_wk_cmd() */
 	ATOMIC_T c2h_pending;
+	/* a chain of high-queue looks is queued or running (0 or 1): rtw_hiq_chk.h */
+	ATOMIC_T hiq_chk_pending;
 	/* work asked of the thread without a command of its own (rtw_cmd_request()): bits RTW_CMD_REQ_* */
 	unsigned long requests;
 

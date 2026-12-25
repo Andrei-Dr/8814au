@@ -255,6 +255,14 @@ RTW_STAT(tx_drop_port, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_d
 
 /* the bus side of transmit */
 RTW_STAT(tx_drop_frag, counter, interface, frames, host, ATOMIC_READ(&tx->tx_frag_drop))	/* frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe()) */
+RTW_STAT(tx_urb_err_transient, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_transient))	/* bulk-out transfers the bus or the host controller failed, the device staying up: their frames are lost (rtw_usb_tx_status.h) */
+RTW_STAT(tx_urb_err_stall, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_stall))	/* bulk-out transfers that completed with -EPIPE: the endpoint is halted, and the halt is not cleared */
+RTW_STAT(tx_urb_err_last, gauge, interface, code, usb, READ_ONCE(tx->tx_urb_err_last))	/* the errno of the last of those, as a positive number (71 is EPROTO); 0 if none */
+
+/* the firmware download of the last bring-up of the chip */
+RTW_STAT(fw_ready, gauge, device, flag, firmware, hal->bFWReady)	/* 1 when the chip runs the firmware; 0 when the download failed (the log says where) and the interface runs without it */
+RTW_STAT(fw_dl_ms, gauge, device, ms, firmware, hal->fw_dl_ms)	/* how long the last firmware download took, its retries included */
+RTW_STAT(fw_dl_retries, counter, device, events, firmware, hal->fw_dl_retries)	/* firmware uploads run again after a failed one, since the probe */
 
 /* injection: what a radiotap header asked for and the driver does not carry out (api/radiotap.json, tx.ignored) */
 RTW_STAT(tx_inject_req_ignored, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_inject_req_ignored))	/* injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna or short preamble in a header with the TX flags field, HT greenfield, an RTS no station would answer, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included */
