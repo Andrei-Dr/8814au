@@ -182,7 +182,12 @@ struct pkt_attrib { struct sta_info *psta; };
 struct xmit_frame { _list list; struct pkt_attrib attrib; };
 /* the HAL takes a frame: it is sent, and given back */
 extern int shim_hal_xmits;
-#define rtw_hal_xmit(a, f) (shim_hal_xmits++, rtw_mfree((f), sizeof(struct xmit_frame)), _TRUE)
+static inline int rtw_hal_xmit(void *a, struct xmit_frame *f)
+{
+	shim_hal_xmits++;
+	rtw_mfree(f, sizeof(*f));
+	return _TRUE;
+}
 
 struct tx_servq { _lock lock_pad; _queue sta_pending; _list tx_pending; int qcnt; };
 struct recv_reorder_ctrl {
