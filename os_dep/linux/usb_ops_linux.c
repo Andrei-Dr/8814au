@@ -531,7 +531,11 @@ static void usb_write_port_complete(struct urb *purb, struct pt_regs *regs)
 		/* what the status says about the device: rtw_usb_tx_status.h */
 		enum rtw_usb_tx_class cls;
 
-		RTW_INFO("###=> urb_write_port_complete status(%d)\n", purb->status);
+		/* one per failed transfer, for as long as the stack sends: the counters below carry them all */
+#ifdef CONFIG_RTW_DEBUG
+		if (_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit())
+			RTW_INFO("###=> urb_write_port_complete status(%d)\n", purb->status);
+#endif
 		cls = rtw_usb_tx_status_class(purb->status);
 		if (cls == RTW_USB_TX_STOPPED)
 			goto check_completion;

@@ -11,6 +11,9 @@
 # bring-up logged it at the info level. The interface still comes up
 # without a firmware (that outcome is kept); the failure is an error in the
 # log now, and ethtool -S says it (fw_ready, fw_dl_ms, fw_dl_retries).
+# fw_dl_ms is the last download's own: a download that leaves before its
+# upload (no memory, an image of no length or too long) reads 0, not the
+# time of an earlier one.
 
 rule the LLT table's auto-init is waited for: the poll reads the register after the write that starts it and sleeps between reads; one that is not done in the time is logged as an error and the bring-up goes on, as it did before the wait
 in hal/rtl8814a/rtl8814a_hal_init.c InitLLTTable8814A
@@ -47,6 +50,8 @@ guard if \(rtStatus == _SUCCESS \|\| attempt >= FWDL_8814A_RETRY_MAX\) => break;
 guard if \(rtStatus == _SUCCESS\) => rtStatus = _FWFreeToGo8814A\(Adapter\);
 count 1 _FWFreeToGo8814A\(
 count 1 ^pHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);$
+count 1 ^pHalData->fw_dl_ms = 0;$
+order pHalData->fw_dl_ms = 0; => pFirmware = \(PRT_FIRMWARE_8814\)rtw_zmalloc\(sizeof\(RT_FIRMWARE_8814\)\);
 guard if \(pFirmware->ulFwLength == 0\) \{ => rtStatus = _FAIL; => goto exit;
 
 rule a firmware that did not start is an error in the log, and the interface comes up without it, as before

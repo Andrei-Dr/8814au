@@ -4913,6 +4913,16 @@ int pm_netdev_open(struct net_device *pnetdev, u8 bnormal)
 #ifdef CONFIG_CLIENT_PORT_CFG
 extern void rtw_hw_client_port_release(_adapter *adapter);
 #endif
+/*
+ * The driver's marks of an interface the kernel has down: what a close
+ * leaves, and what a resume puts back on one it had to open for the chip.
+ */
+static void rtw_netdev_mark_closed(_adapter *padapter)
+{
+	padapter->net_closed = _TRUE;
+	padapter->netif_up = _FALSE;
+}
+
 static int netdev_close(struct net_device *pnetdev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
@@ -4933,8 +4943,7 @@ static int netdev_close(struct net_device *pnetdev)
 			pwrctl->ps_flag = _TRUE;
 	}
 	#endif
-	padapter->net_closed = _TRUE;
-	padapter->netif_up = _FALSE;
+	rtw_netdev_mark_closed(padapter);
 	pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
 
 	/* frames injected through this netdev that still wait for a buffer: its senders are not left blocked */
@@ -6164,6 +6173,19 @@ void rtw_mi_resume_process_normal(_adapter *padapter)
 	}
 }
 
+/* Does any netdev of the device run: an interface, or the monitor vif of one? */
+static bool rtw_dev_netdev_runs(struct dvobj_priv *dvobj)
+{
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		if (dvobj->padapters[i] && rtw_os_mon_ifaces_up(dvobj->padapters[i]))
+			return true;
+	}
+
+	return false;
+}
+
 int rtw_resume_process_normal(_adapter *padapter)
 {
 	struct net_device *pnetdev;
@@ -6210,14 +6232,14 @@ int rtw_resume_process_normal(_adapter *padapter)
 	pwrpriv->bkeepfwalive = _FALSE;
 
 	/*
-	 * The kernel keeps the interface's up or down state across the
+	 * The kernel keeps every netdev's up or down state across the
 	 * suspend, with user space frozen: one that is down now was down at
-	 * the suspend, or never up. The open below would mark it open and
-	 * bring the chip up under it. It stays as after probe instead:
-	 * unloaded, and the next up runs the bring-up. A monitor vif of an
-	 * interface that is down takes no frames (rtw_cfg80211_monitor_if_open()).
+	 * the suspend, or never up. With no netdev of the device running
+	 * (no interface, no monitor vif) the open below would bring the chip
+	 * up under nothing. It stays as after probe instead: unloaded, and
+	 * the next up runs the bring-up.
 	 */
-	if (!netif_running(pnetdev)) {
+	if (!rtw_dev_netdev_runs(psdpriv)) {
 		RTW_PRINT(FUNC_ADPT_FMT" was down at suspend: left down\n", FUNC_ADPT_ARG(padapter));
 		goto exit;
 	}
@@ -6229,7 +6251,24 @@ int rtw_resume_process_normal(_adapter *padapter)
 		goto exit;
 	}
 
-	rtw_mi_netif_caron_qstart(padapter);
+	if (netif_running(pnetdev)) {
+		rtw_mi_netif_caron_qstart(padapter);
+	} else {
+		/*
+		 * This interface is down and another netdev of the device
+		 * runs: its monitor vif, which went on taking frames after
+		 * the interface went down (a close does not unload the
+		 * chip), or another interface. The open above is what brings
+		 * the chip back for it, and it also marked this interface
+		 * open. Those marks go back to what its close had left
+		 * before the suspend; the other interfaces get their carrier
+		 * and queue.
+		 */
+		rtw_netdev_mark_closed(padapter);
+		rtw_netif_carrier_off(pnetdev);
+		rtw_netif_stop_queue(pnetdev);
+		rtw_mi_buddy_netif_caron_qstart(padapter);
+	}
 
 	if (padapter->pid[1] != 0) {
 		RTW_INFO("pid[1]:%d\n", padapter->pid[1]);

@@ -6307,15 +6307,15 @@ perl s/\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;/\tif (!pmlmeext->bstart_b
 
 mutant regression 3303 (resume-down.rules): the resume opens every interface again, a down one included
 file os_dep/linux/os_intfs.c
-perl s/\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n//
+perl s/\tif \(!rtw_dev_netdev_runs\(psdpriv\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n//
 
 mutant regression 3304 (resume-down.rules): a down interface is opened and only its carrier and queues are left off
 file os_dep/linux/os_intfs.c
-perl s/(\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n)\n(\tRTW_INFO\("bkeepfwalive[^\n]*\n\tif \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{\n(\t\t[^\n]*\n)+\t\}\n)/$2\n$1/
+perl s/(\tif \(!rtw_dev_netdev_runs\(psdpriv\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n)\n(\tRTW_INFO\("bkeepfwalive[^\n]*\n\tif \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{\n(\t\t[^\n]*\n)+\t\}\n)/$2\n$1/
 
 mutant regression 3305 (resume-down.rules): the resume asks the adapter's loaded flag, which the suspend's unload cleared: no interface comes back up
 file os_dep/linux/os_intfs.c
-perl s/\tif \(!netif_running\(pnetdev\)\) \{/\tif (!padapter->bup) {/
+perl s/\tif \(!rtw_dev_netdev_runs\(psdpriv\)\) \{/\tif (!padapter->bup) {/
 
 mutant regression 3306 (usb-tx-status.rules): every failed transfer the driver did not unlink marks the adapter removed again
 file os_dep/linux/usb_ops_linux.c
@@ -6420,3 +6420,36 @@ perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn
 mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
 file core/rtw_cmd.c
 perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
+
+mutant regression 3340 (usb-tx-status.rules): every failed transfer prints its line again
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tif \(_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit\(\)\)\n\t(\t\tRTW_INFO\("###=> urb_write_port_complete status)/$1/
+
+mutant regression 3342 (usb-tx-status.rules): a line the log level drops still takes from the shared limit
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tif \(_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit\(\)\)\n/\t\tif (net_ratelimit())\n/
+
+mutant regression 3341 (fw-download.rules): a download that leaves before its upload keeps the time of an earlier one
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\tpHalData->fw_dl_ms = 0;\n//
+
+mutant regression 3343 (resume-down.rules): the resume asks only the main netdev: a monitor vif that runs on a down interface gets no chip
+file os_dep/linux/os_intfs.c
+perl s/\tif \(!rtw_dev_netdev_runs\(psdpriv\)\) \{/\tif (!netif_running(pnetdev)) {/
+
+mutant regression 3344 (resume-down.rules): a down interface the resume opened for the chip stays marked open
+file os_dep/linux/os_intfs.c
+perl s/\t\trtw_netdev_mark_closed\(padapter\);\n(\t\trtw_netif_carrier_off\(pnetdev\);)/$1/
+
+mutant regression 3345 (resume-down.rules): the carrier and queue of a down interface come on at the resume
+file os_dep/linux/os_intfs.c
+perl s/(\t\trtw_netif_stop_queue\(pnetdev\);\n)\t\trtw_mi_buddy_netif_caron_qstart\(padapter\);/$1\t\trtw_mi_netif_caron_qstart(padapter);/
+
+mutant regression 3346 (resume-down.rules): a close no longer marks the interface closed
+file os_dep/linux/os_intfs.c
+perl s/\trtw_netdev_mark_closed\(padapter\);\n(\tpmlmepriv->LinkDetectInfo)/$1/
+
+mutant regression 3347 (resume-down.rules): the device is asked for its monitor vifs only
+file os_dep/linux/os_intfs.c
+perl s/rtw_os_mon_ifaces_up\(dvobj->padapters\[i\]\)\)/rtw_cfg80211_mon_vif_running(dvobj->padapters[i]))/
+

@@ -730,6 +730,9 @@ FirmwareDownload8814A(
 	u32 u32tmp;
 
 
+	/* the time of this download: 0 when it leaves before its upload, not an earlier download's */
+	pHalData->fw_dl_ms = 0;
+
 	pFirmware = (PRT_FIRMWARE_8814)rtw_zmalloc(sizeof(RT_FIRMWARE_8814));
 	if (!pFirmware) {
 		rtStatus = _FAIL;
