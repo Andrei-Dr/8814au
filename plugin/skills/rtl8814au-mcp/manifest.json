@@ -116,6 +116,10 @@
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "abfef3bbf882afc8"
     },
+    "references/op-iface.send_frame.md": {
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "008c667d51572d4c"
+    },
     "references/op-iface.set_bitrates.md": {
       "updated_at": "2026-12-24T18:09:11Z",
       "version": "a828b9f0aa342761"
@@ -411,6 +415,10 @@
     "references/schema-Frame.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "2ed8c70edbe789d6"
+    },
+    "references/schema-FrameSent.md": {
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "cc4e7a097b373d2d"
     },
     "references/schema-Freq.md": {
       "updated_at": "2026-12-11T02:52:26Z",

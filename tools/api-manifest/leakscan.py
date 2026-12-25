@@ -206,6 +206,15 @@ class Scanner:
             elif kind == 's8-indexed' and not sub:
                 if len(kv) != 1:
                     out.append('%s: s8 item of %d bytes' % (w, len(kv)))
+            elif kind == 'u16-items-indexed' and not sub:
+                try:
+                    items = self._tlvs(kv, w)
+                except ValueError as e:
+                    return [str(e)]
+                for k, (inum, iv) in enumerate(items):
+                    self.attrs += 1
+                    if len(iv) != 2:
+                        out.append('%s[%d]: u16 item of %d bytes' % (w, k, len(iv)))
             elif kind == 'flags':
                 if sub not in self.enums:
                     return ['%s: enum %s is not in api/vendor/nl80211.names.json' % (where, sub)]

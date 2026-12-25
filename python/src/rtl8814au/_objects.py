@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.6+0512b244a009', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'counters.telemetry': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.disconnect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'events.watch': {'may_run': True, 'reason': None}, 'adapter.wiphy_params': {'may_run': True, 'reason': None}, 'adapter.set_wiphy_params': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_bitrates': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.6+756d1904ccb9', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'counters.telemetry': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.disconnect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'events.watch': {'may_run': True, 'reason': None}, 'adapter.wiphy_params': {'may_run': True, 'reason': None}, 'adapter.set_wiphy_params': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_bitrates': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.send_frame': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -228,7 +228,7 @@ class ClientManifest(Namespace):
 
         Examples:
             the versions: rtl8814au.client().manifest.get()
-                -> {'rtw_api': '1.6+0512b244a009', 'major': 1, 'minor': 6, 'catalog': '2.3', 'package': '1.2.2'}
+                -> {'rtw_api': '1.6+756d1904ccb9', 'major': 1, 'minor': 6, 'catalog': '2.4', 'package': '1.2.2'}
         """
         return self._run('manifest.get', {'part': part}, timeout_ms=timeout_ms)
 
@@ -726,6 +726,48 @@ class ClientIface(Namespace):
                 -> {'ifname': 'wlan0', 'scope': 'interface', 'cleared': False, 'bands': {'2ghz': {'legacy_mbps': [6, 12, 24, 54], 'legacy_raw': [12, 24, 48, 108], 'ht_mcs': None, 'vht_mcs': None, 'vht_raw': None, 'gi': 'default'}}, 'standing': 'requested'}
         """
         return self._run('iface.set_bitrates', {'ifname': ifname, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
+
+    def send_frame(self, ifname: str, frame: str, *, freq: int | None = None, wait_ms: int | None = None, dont_wait_for_ack: bool = False, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie the kernel's reply names for the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
+
+        Op iface.send_frame. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: no. Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
+
+        Args:
+            ifname: Ifname, string.
+            frame: The management frame as the hex text of its bytes, without its FCS, sent as it is. Only its first two octets are read, to check its type and subtype against the wiphy's TX frame types. string.
+            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's goes with OFFCHANNEL_TX_OK where the wiphy advertises off-channel transmit, and alone where it does not (the driver answers it). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            wait_ms: How long to stay on the frequency after the frame, in ms (NL80211_ATTR_DURATION); only on a wiphy that advertises off-channel transmit. integer; set by the SDK (NL80211_MIN_REMAIN_ON_CHANNEL_TIME is the kernel's floor; the ceiling is the wiphy's MAX_REMAIN_ON_CHANNEL_DURATION, checked live): 10..4294967295.
+            dont_wait_for_ack: true asks the driver not to wait for the acknowledgment (NL80211_ATTR_DONT_WAIT_FOR_ACK): the kernel then gives no cookie and the op waits for no status. boolean; default false.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema FrameSent; describe iface.send_frame shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a monitor interface: rtl8814au.client().iface.send_frame('wlan0', 'd000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
+                -> raises WrongState (hint: a monitor interface sends frames by injection, another path: monitor.inject; or make the interface a station first with iface.set_type)
+            a station interface whose link is down: rtl8814au.client().iface.send_frame('wlan0', 'd000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a wait on a wiphy without off-channel transmit: rtl8814au.client().iface.send_frame('wlan0', 'd000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', wait_ms=20, allow='transmit')
+                -> raises Unsupported (hint: omit wait_ms)
+        """
+        return self._run('iface.send_frame', {'ifname': ifname, 'frame': frame, 'freq': freq, 'wait_ms': wait_ms, 'dont_wait_for_ack': dont_wait_for_ack}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
 
 class ClientCounters(Namespace):
@@ -2279,6 +2321,47 @@ class Interface(InterfaceBase):
         """
         return self._run('iface.set_bitrates', {'ifname': self._subject, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
 
+    def send_frame(self, frame: str, *, freq: int | None = None, wait_ms: int | None = None, dont_wait_for_ack: bool = False, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie the kernel's reply names for the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
+
+        Op iface.send_frame. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: no. Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
+
+        Args:
+            frame: The management frame as the hex text of its bytes, without its FCS, sent as it is. Only its first two octets are read, to check its type and subtype against the wiphy's TX frame types. string.
+            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's goes with OFFCHANNEL_TX_OK where the wiphy advertises off-channel transmit, and alone where it does not (the driver answers it). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            wait_ms: How long to stay on the frequency after the frame, in ms (NL80211_ATTR_DURATION); only on a wiphy that advertises off-channel transmit. integer; set by the SDK (NL80211_MIN_REMAIN_ON_CHANNEL_TIME is the kernel's floor; the ceiling is the wiphy's MAX_REMAIN_ON_CHANNEL_DURATION, checked live): 10..4294967295.
+            dont_wait_for_ack: true asks the driver not to wait for the acknowledgment (NL80211_ATTR_DONT_WAIT_FOR_ACK): the kernel then gives no cookie and the op waits for no status. boolean; default false.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema FrameSent; describe iface.send_frame shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a monitor interface: Interface('wlan0').send_frame('d000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
+                -> raises WrongState (hint: a monitor interface sends frames by injection, another path: monitor.inject; or make the interface a station first with iface.set_type)
+            a station interface whose link is down: Interface('wlan0').send_frame('d000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a wait on a wiphy without off-channel transmit: Interface('wlan0').send_frame('d000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', wait_ms=20, allow='transmit')
+                -> raises Unsupported (hint: omit wait_ms)
+        """
+        return self._run('iface.send_frame', {'ifname': self._subject, 'frame': frame, 'freq': freq, 'wait_ms': wait_ms, 'dont_wait_for_ack': dont_wait_for_ack}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
 
 class AdapterIface(Namespace):
     """The iface ops of one Adapter."""
@@ -2550,4 +2633,5 @@ BINDINGS = {
     'adapter.wiphy_params': ('Adapter', None, 'wiphy_params'),
     'adapter.set_wiphy_params': ('Adapter', None, 'set_wiphy_params'),
     'iface.set_bitrates': ('Interface', None, 'set_bitrates'),
+    'iface.send_frame': ('Interface', None, 'send_frame'),
 }

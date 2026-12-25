@@ -154,6 +154,25 @@ def with_band_rates(w):
     return w
 
 
+# the management frame types each interface type may send (owed: mgmt_frame_types; the recording predates the
+# map's typing of NL80211_ATTR_TX_FRAME_TYPES): this driver's rtw_cfg80211_default_mgmt_stypes (tx 0xffff for an
+# IBSS, a station, an AP and its VLANs, a P2P client and GO; the default build has no mesh and no dedicated P2P
+# device), as nl80211_send_mgmt_stypes lists them: (subtype << 4) | IEEE80211_FTYPE_MGMT, one nest per type
+MGMT_SENDERS = ('adhoc', 'station', 'ap', 'ap_vlan', 'p2p_client', 'p2p_go')
+MODELED_TX_FRAME_TYPES = dict((IFTYPE[n], [s << 4 for s in range(16)] if n in MGMT_SENDERS else [])
+                              for n in IFTYPE if n != 'max')  # NL80211_IFTYPE_MAX names the last type again
+
+
+def with_frame_types(w, offchannel=False, tx=None):
+    """W whose wiphy dump carries its TX frame types (owed: mgmt_frame_types): this driver's (MODELED_TX_FRAME_TYPES),
+    or TX ({iftype name: [frame type, ...]}) in place of the named types'; OFFCHANNEL models a wiphy with
+    WIPHY_FLAG_OFFCHAN_TX (NL80211_ATTR_OFFCHANNEL_TX_OK), which this driver does not set."""
+    types = copy.deepcopy(MODELED_TX_FRAME_TYPES)
+    types.update((IFTYPE[n], list(v)) for n, v in (tx or {}).items())
+    w['wiphys'][WIPHY]['frame_types'] = {'tx': types, 'offchannel': offchannel}
+    return w
+
+
 def _vht_mask(tx_map):
     """The MCS bitmaps per stream a VHT TX MCS map allows (vht_build_mcs_mask, net/wireless/nl80211.c)."""
     return [{0: 0xff, 1: 0x1ff, 2: 0x3ff}.get((tx_map >> (2 * n)) & 3, 0) if tx_map is not None else 0
@@ -337,6 +356,8 @@ class FakeTransport(Transport):
         self.ctrl_sent = []  # every command sent to a daemon's control socket, in order
         self.modeled = set()
         self.streams = []  # (ifname, FakeKernel) of every capture stream the session opened with stream()
+        self.frame_txs = []  # every frame transmit socket (FakeFrameTx) the session opened, in order
+        self._cookie = 0     # the last cookie drawn (cfg80211_assign_cookie, or the driver's counter on older kernels)
         self._recorded_wlan0 = _recorded_iface()
 
     def model(self, owed_id):
@@ -422,6 +443,13 @@ class FakeTransport(Transport):
                                                                          b['vht_tx_map'], 0))]
                            if b['vht_tx_map'] is not None else [])))
                         for band, b in p['band_rates'].items())}}]
+            if p.get('frame_types') is not None:
+                self.model('mgmt_frame_types')
+                a = {'NL80211_ATTR_WIPHY': idx, 'NL80211_ATTR_WIPHY_NAME': p['name'],
+                     'NL80211_ATTR_TX_FRAME_TYPES': copy.deepcopy(p['frame_types']['tx'])}
+                if p['frame_types']['offchannel']:
+                    a['NL80211_ATTR_OFFCHANNEL_TX_OK'] = True
+                msgs = msgs + [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': a}]
             if p.get('params') is not None:
                 # after a SET_WIPHY the dump carries the values the driver took (owed: wiphy_params)
                 self.model('wiphy_params')
@@ -846,6 +874,54 @@ class FakeTransport(Transport):
         sub = FakeScanEvents()
         self.scan_subs[ifindex] = sub
         return sub
+
+    def frame_tx(self):
+        """A frame transmit socket (owed: mgmt_tx), joined to the mlme group as it opens."""
+        self.calls.append(('nl80211', 'mlme multicast group'))
+        self.model('mgmt_tx')
+        sub = FakeFrameTx(self)
+        self.frame_txs.append(sub)
+        return sub
+
+    def _frame(self, sub, cmd, attrs):
+        """NL80211_CMD_FRAME (owed: mgmt_tx) as nl80211_tx_mgmt, cfg80211_mlme_mgmt_tx and cfg80211_rtw_mgmt_tx answer
+        it. What the op checks first (the wiphy's frame types for the interface's type, cfg80211's length floor, the
+        frequency, the off-channel flag for OFFCHANNEL_TX_OK and DURATION, the link up) has no recorded answer and
+        fails the test when it arrives. The world's outcome (with_frame_tx; default acked): acked or not_acked is the
+        status the socket then holds for the frame's cookie, no_status none, ebusy / enotconn / einval the kernel's
+        refusal. Nothing else of the frame is read: cfg80211_mlme_mgmt_tx's checks of the frame's addresses and of
+        an action frame's category (EINVAL for a source address the interface may not use, ENOTCONN for an action
+        frame a station sends without the link it names) are not modeled, because the tests' frames are opaque
+        filler past their first two octets; a test asks for those refusals with with_frame_tx, and the catalog's
+        examples of the op are refusals made before the send, so none shows an answer the kernel would not give."""
+        if cmd != 'NL80211_CMD_FRAME':
+            raise AssertionError('fake: the frame transmit socket sends only NL80211_CMD_FRAME, not %s' % cmd)
+        self.calls.append(('nl80211', cmd))
+        self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
+        self.model('mgmt_tx')
+        if 'CAP_NET_ADMIN' not in self.w['caps']:
+            _recorded_error('refuse_set_interface_unprivileged')  # GENL_UNS_ADMIN_PERM, as every write
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        ft = self.w['wiphys'][i['wiphy']].get('frame_types')
+        frame = attrs['NL80211_ATTR_FRAME']
+        if (ft is None or not i['up'] or len(frame) < 25 or frame[0] & 0x0c
+                or frame[0] & 0xf0 not in ft['tx'].get(i['iftype'], [])):
+            raise AssertionError('fake: the op refuses this frame or interface before sending; no recorded answer')
+        if ('NL80211_ATTR_OFFCHANNEL_TX_OK' in attrs or 'NL80211_ATTR_DURATION' in attrs) and not ft['offchannel']:
+            raise AssertionError('fake: the op refuses off-channel and a wait without the wiphy\'s flag first')
+        plan = self.w.get('frame_tx', {})
+        outcome = plan.get('outcome', 'acked')
+        refusal = {'ebusy': errno.EBUSY, 'enotconn': errno.ENOTCONN, 'einval': errno.EINVAL}.get(outcome)
+        if refusal is not None:
+            raise TransportError(refusal, os.strerror(refusal))
+        self._cookie += 1
+        for cookie, ifindex, acked in plan.get('others', []):
+            sub.statuses[(cookie, ifindex)] = acked
+        if outcome in ('acked', 'not_acked'):
+            sub.statuses[(self._cookie, i['ifindex'])] = outcome == 'acked'
+        if attrs.get('NL80211_ATTR_DONT_WAIT_FOR_ACK'):
+            return []  # nl80211_tx_mgmt: no reply, so no cookie, when the caller waits for no ACK
+        return [{'cmd': cmd, 'attrs': {'NL80211_ATTR_COOKIE': self._cookie}}]
 
     def nl80211_events(self, groups, clock=_time.monotonic_ns):
         """A multicast subscription over the script fake.with_events left (owed: events_watch): one entry of the
@@ -1342,6 +1418,38 @@ class FakeScanEvents(object):
 
     def close(self):
         self.closed = True
+
+
+class FakeFrameTx(object):
+    """A frame transmit socket: request() is the transport's model of NL80211_CMD_FRAME, status() answers the TX
+    status the model left for a cookie and interface (None: the deadline passed with none); closed says close()
+    ran. It joins the mlme group as it opens (FakeTransport.frame_tx), so before its first frame."""
+
+    def __init__(self, transport):
+        self.t = transport
+        self.closed = False
+        self.statuses = {}
+        self.waited = []
+
+    def request(self, cmd, attrs, deadline):
+        assert not self.closed, 'fake: a request on a closed frame transmit socket'
+        return self.t._frame(self, cmd, attrs)
+
+    def status(self, cookie, ifindex, deadline):
+        assert not self.closed, 'fake: a wait on a closed frame transmit socket'
+        self.waited.append((cookie, ifindex))
+        return self.statuses.get((cookie, ifindex))
+
+    def close(self):
+        self.closed = True
+
+
+def with_frame_tx(w, outcome, others=()):
+    """W whose next frame sent with NL80211_CMD_FRAME ends OUTCOME (owed: mgmt_tx): acked, not_acked, no_status (no
+    TX status before the deadline), or the kernel's refusal ebusy, enotconn, einval; OTHERS, (cookie, ifindex,
+    acked) triples, are TX status events of other frames the socket also hears."""
+    w['frame_tx'] = {'outcome': outcome, 'others': list(others)}
+    return w
 
 
 def with_scan(w, ifname, outcome):

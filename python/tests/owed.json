@@ -175,6 +175,16 @@
       "id": "wiphy_params",
       "models": "SET_WIPHY with retry limits, an RTS or a fragmentation threshold or a coverage class: nl80211_set_wiphy's checks (EINVAL for a retry limit of 0 or a fragmentation threshold under 256, rounded down to even) and the driver's cfg80211_rtw_set_wiphy_params (EOPNOTSUPP for a coverage class and a fragmentation threshold under its maximum, EINVAL for a retry limit past 63, an RTS threshold past 65535 or a fragmentation threshold past the maximum), the request taken whole or not at all, and the split wiphy dump then carrying the values taken",
       "record": "adapter.set_wiphy_params of retry 48/48 and back, an RTS threshold of 500 and off, the fragmentation threshold off, and each refusal (retry 64, RTS 70000, fragmentation 1000, coverage class 1), with the split wiphy dump read back after each, on a module with rtw_api 1.5 or later (conformance with persistent allowed, the values found restored after)"
+    },
+    {
+      "id": "mgmt_frame_types",
+      "models": "the split wiphy dump carrying NL80211_ATTR_TX_FRAME_TYPES (this driver's rtw_cfg80211_default_mgmt_stypes: every management subtype for an IBSS, a station, an AP and its VLANs, a P2P client and GO, none for the other types) and, in a variant, the NL80211_ATTR_OFFCHANNEL_TX_OK flag the driver does not set",
+      "record": "the split wiphy dump again (a read; the recording predates the map's typing of the frame types and the off-channel flag)"
+    },
+    {
+      "id": "mgmt_tx",
+      "models": "NL80211_CMD_FRAME on a socket joined to the mlme group: nl80211_tx_mgmt's reply carrying the cookie (none with DONT_WAIT_FOR_ACK), the FRAME_TX_STATUS event of that cookie acked or not or never, and the kernel's EBUSY, ENOTCONN or EINVAL as a test asks for them (cfg80211_mlme_mgmt_tx's checks of the frame's addresses and an action frame's category are not modeled: the test frames are opaque filler)",
+      "record": "only by a session that sends a frame on the adapter, which no recording session does: nothing is recorded until such a session is agreed"
     }
   ]
 }

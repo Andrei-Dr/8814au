@@ -134,6 +134,18 @@ class Walk(unittest.TestCase):
         p = self.problems({'replies': [msg(nla(21, nla(25, wide, nested=True), nested=True))]})
         self.assertTrue(p and 's8 item of 2 bytes' in p[0], p)
 
+    def test_u16_items_indexed_are_two_bytes_each_under_any_index(self):
+        # TX_FRAME_TYPES: per interface type (the child's type), a run of u16 frame types, empty for a type that
+        # sends none
+        s = leakscan.Scanner(NAMES, {'sets': dict(MAP['sets'], nl80211_attrs=dict(
+            MAP['sets']['nl80211_attrs'], NL80211_ATTR_TX_FRAME_TYPES='u16-items-indexed'))}, POLICY)
+        s.enums['nl80211_attrs'][99] = 'NL80211_ATTR_TX_FRAME_TYPES'
+        types = nla(0) + nla(2, nla(101, struct.pack('=H', 0xd0)) + nla(101, struct.pack('=H', 0x40)), nested=True)
+        self.assertEqual(s.scan_json({'replies': [msg(nla(99, types, nested=True))]}, 'f.json'), [])
+        wide = nla(2, nla(101, u32(0xd0)), nested=True)
+        p = s.scan_json({'replies': [msg(nla(99, wide, nested=True))]}, 'f.json')
+        self.assertTrue(p and 'u16 item of 4 bytes' in p[0], p)
+
     def test_binary_items_of_an_ssid_attribute_are_each_an_allowlisted_ssid(self):
         # SCAN_SSIDS: one SSID per child (an empty one is the wildcard of an active scan)
         ok = nla(1, b'') + nla(2, b'rtl8814au-test')

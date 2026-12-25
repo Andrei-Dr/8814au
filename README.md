@@ -151,7 +151,11 @@ build supports before anything is sent. It scans and reports the age each networ
 `scan.results`), lists the stations an interface knows (`station.list`), and sets power save and the MAC address
 (`iface.set_power_save`, `iface.set_mac`). On a monitor interface it injects frames that ride the kernel's TX
 ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
-sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
+sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It sends one
+management frame through cfg80211's own transmit path, the one wpa_supplicant and hostapd use, and answers its TX
+status (`iface.send_frame`; it registers nothing, so it works beside wpa_supplicant or hostapd; monitor injection
+is another path and is untouched, and what the status means on this driver is in
+[docs/limitations.md](docs/limitations.md)). It joins and
 leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
 the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME,
 interface, link and regulatory events with the value each one changed (`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server

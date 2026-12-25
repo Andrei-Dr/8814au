@@ -59,6 +59,9 @@ IF = recorded_iface()
 
 # a made-up probe request (the fixtures' locally administered addresses, an empty frame body)
 PROBE_FRAME = '40003c00ffffffffffff02000000000102000000000100000000'
+# iface.send_frame's placeholder: opaque filler past its first two octets, which name a management subtype the
+# modeled wiphy lists; its examples are refusals made before the send, so no answer about these bytes is shown
+OPAQUE_FRAME = 'd000' + 'ee' * 30
 
 
 def a_parameter():
@@ -344,6 +347,12 @@ def recipes():
          {'ifname': IF, 'path': '/var/tmp/capture.pcapng', 'duration_ms': 10000}, (), 'wrong_state'),
         ('monitor.capture', 'a monitor interface whose link is down', down(lone()),
          {'ifname': IF, 'path': '/var/tmp/capture.pcapng', 'duration_ms': 10000}, (), 'wrong_state'),
+        ('iface.send_frame', 'a monitor interface', fake.with_frame_types(lone()),
+         {'ifname': IF, 'frame': OPAQUE_FRAME}, ('transmit',), 'wrong_state'),
+        ('iface.send_frame', 'a station interface whose link is down', down(fake.with_frame_types(station(lone()))),
+         {'ifname': IF, 'frame': OPAQUE_FRAME}, ('transmit',), 'wrong_state'),
+        ('iface.send_frame', 'a wait on a wiphy without off-channel transmit', fake.with_frame_types(station(lone())),
+         {'ifname': IF, 'frame': OPAQUE_FRAME, 'wait_ms': 20}, ('transmit',), 'unsupported'),
         ('monitor.inject', 'on a station interface', station(lone()), {'ifname': IF, 'frames': [PROBE_FRAME]},
          ('transmit',), 'wrong_state'),
         ('monitor.inject', 'a monitor interface whose link is down', down(lone()),

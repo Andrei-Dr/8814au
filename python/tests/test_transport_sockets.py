@@ -35,7 +35,7 @@ def test_off_linux_the_sockets_are_an_error_not_an_exception():
     t = LinuxTransport()
     for f, args in ((t.nl80211, ('NL80211_CMD_GET_PROTOCOL_FEATURES',)), (t.link, ('lo',)),
                     (t.set_link, (1, True)), (t.set_address, (1, '02:00:00:00:00:01')),
-                    (t.scan_events, (1,)), (t.ethtool_stats, ('lo',)),
+                    (t.scan_events, (1,)), (t.frame_tx, ()), (t.ethtool_stats, ('lo',)),
                     (t.ethtool_drvinfo, ('lo',))):
         with pytest.raises(TransportError) as e:
             f(*args)

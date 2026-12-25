@@ -79,6 +79,6 @@ def test_filters():
     by, order = listing({'safety': 'disruptive'})
     assert order == ['link.set_state', 'iface.set_type', 'iface.del', 'iface.set_mac', 'sta.connect', 'sta.disconnect']
     by, order = listing({'safety': 'transmit'})
-    assert order == ['monitor.inject', 'monitor.exchange', 'scan.run']
+    assert order == ['monitor.inject', 'monitor.exchange', 'scan.run', 'iface.send_frame']
     by, order = listing({'available_only': True}, w=fake.world(caps=()))
     assert 'link.set_state' not in order and 'iface.list' in order

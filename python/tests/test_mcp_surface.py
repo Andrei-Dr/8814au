@@ -30,9 +30,10 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422956a'
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
-# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = 'ef3242898e7e06b66e0799d80caec5a06872f90e0f2aa6a5a0b03c5f908b194f'
-OPENAI_SHA256 = '6ab3da156fc27cacc3bc17bb5778d89201d2e121b12e2709b9039792d8d09f3d'
+# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
+# iface.send_frame's tool re-pinned them.
+ANTHROPIC_SHA256 = '4f876900151e4674d16c245a1e5d48a04ec46e1e8571d8d6528aa18b58c70f3f'
+OPENAI_SHA256 = '6c19e0e2cf79de0bf917e8256f3a1f39897e799b40ce2d261a848d2362b09829'
 
 
 class Stub(object):
@@ -162,12 +163,27 @@ def test_the_core_head_is_the_same_whatever_the_servers_timeout():
     assert '1234 ms' in init['instructions']
 
 
+def names_value(v, text):
+    """The match of the value V in TEXT (bytes), or None: a value, not digits inside another number (catalog 2.1
+    is not the 2.1 of 802.11), and not a band's name: a frequency in GHz (2.4 GHz) or iw's per-band keyword
+    (legacy-2.4, ht-mcs-2.4, sgi-2.4), which a catalog version of the same digits must not be told from."""
+    return re.search(rb'(?<![0-9.])(?<!legacy-)(?<!mcs-)(?<!gi-)' + re.escape(v.encode()) + rb'(?![0-9])(?! ?GHz)',
+                     text)
+
+
+def test_a_value_is_told_from_a_band_name():
+    for text in (b'catalog 2.4', b'"version": "2.4"', b'built from API 2.4.', b'(2.4)'):
+        assert names_value('2.4', text) is not None, text
+    for text in (b'Needed for 40 MHz on 2.4 GHz', b'the 2.4GHz band', b'iw dev IF set bitrates legacy-2.4 6 12',
+                 b'ht-mcs-2.4 0 1', b'sgi-2.4', b'lgi-2.4', b'802.11', b'12.4', b'2.45'):
+        assert names_value('2.4', text) is None, text
+
+
 def test_no_tool_text_names_a_value_of_this_build_or_host():
     for profile in mcp.PROFILES:
         h = head(server(profile=profile)[0])
         for v in (__version__, M.rtw_api, M.catalog['info']['version'], 'Default 30000'):
-            # a value, not digits inside another number: catalog 2.1 is not the 2.1 of 802.11
-            assert re.search(rb'(?<![0-9.])' + re.escape(v.encode()) + rb'(?![0-9])', h) is None, (profile, v)
+            assert names_value(v, h) is None, (profile, v)
         # the tools come from the catalog alone: a host with other interfaces and capabilities gets the same head
         assert head(server(fake.world(caps=()), profile=profile)[0]) == h
 
@@ -393,6 +409,7 @@ INTENTS = {
     'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
     'sta.disconnect': 'disconnect the station from its wifi network',
     'events.watch': 'watch the adapter for a few seconds and tell me when it disconnects, roams or switches channel',
+    'iface.send_frame': 'send one management frame through cfg80211 and tell me whether it was acknowledged',
 }
 
 

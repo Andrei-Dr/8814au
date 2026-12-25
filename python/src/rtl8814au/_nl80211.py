@@ -12,6 +12,7 @@ encoded) here by the map, so the nesting grammar is this file's and nothing else
 not type are ignored, never guessed.
 """
 import errno
+import os
 import select
 import socket
 import struct
@@ -27,7 +28,7 @@ SOL_NETLINK = 270           # linux/socket.h
 NETLINK_ADD_MEMBERSHIP = 1  # linux/netlink.h
 _PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
-       'binary-items': 'cdata', 's8-indexed': 'cdata', 'bitmask': 'uint32'}
+       'binary-items': 'cdata', 's8-indexed': 'cdata', 'u16-items-indexed': 'cdata', 'bitmask': 'uint32'}
 _FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's8': '=b', 's32': '=i'}
 
 
@@ -123,7 +124,7 @@ class Codec(object):
                 # the kernel reads the children in order (nla_for_each_nested), each one's type its index (the band
                 # of NL80211_ATTR_TX_RATES), each a nest of the set's attributes
                 value = b''.join(tlv(int(n), self._nest(arg, v)) for n, v in value.items())
-            elif kind in ('nested', 'list', 's8-indexed', 'u32-list'):
+            elif kind in ('nested', 'list', 's8-indexed', 'u32-list', 'u16-items-indexed'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
@@ -174,7 +175,8 @@ class Codec(object):
             # pyroute2 names a type its nla_map (the vendored names) lacks UNKNOWN: keep its number (a newer
             # kernel's value), which the op decodes (uapi_word)
             return [v['header']['type'] if n == 'UNKNOWN' else n for n, v in value.get('attrs', [])]
-        if kind in ('nested', 'list', 'indexed', 'u32-items', 'binary-items', 's8-indexed', 'u32-list'):
+        if kind in ('nested', 'list', 'indexed', 'u32-items', 'binary-items', 's8-indexed', 'u32-list',
+                    'u16-items-indexed'):
             return self._value(name, typ, bytes(value))
         if kind == 'binary':
             return bytes(value)
@@ -209,6 +211,10 @@ class Codec(object):
         if kind == 's8-indexed':
             # the child's type is its index (nl80211_put_signal: the chain number), and indexes may skip
             return dict((t, self._scalar(name, 's8', v)) for t, v in tlvs(raw))
+        if kind == 'u16-items-indexed':
+            # the child's type is its index (nl80211_send_mgmt_stypes: the interface type), each a run of u16
+            # children (NL80211_ATTR_FRAME_TYPE, repeated), in order
+            return dict((t, [self._scalar(name, 'u16', x) for _, x in tlvs(v)]) for t, v in tlvs(raw))
         if kind == 'flags':
             # a value the vendored names lack keeps its number (a newer kernel); the op decodes it (uapi_word)
             return [self.m.name(arg, t) or t for t, _ in tlvs(raw)]
@@ -346,6 +352,123 @@ class ScanEvents(object):
             out = self.feed(data)
             if out is not None:
                 return out
+
+    def close(self):
+        self.sock.close()
+
+
+NLMSG_ERROR = 2         # linux/netlink.h: an error, or the ACK when its error is 0
+NLM_F_REQUEST = 0x1
+NLM_F_ACK = 0x4
+NLM_F_CAPPED = 0x100    # the NLMSG_ERROR echoes only the request's header (NETLINK_CAP_ACK)
+NLM_F_ACK_TLVS = 0x200  # the NLMSG_ERROR carries extended ACK attributes
+NLMSGERR_ATTR_MSG = 1
+NETLINK_CAP_ACK = 10
+NETLINK_EXT_ACK = 11
+
+
+def _nlmsgerr(raw):
+    """(errno, extack message or None) of the NLMSG_ERROR RAW; errno 0 is the ACK."""
+    flags = struct.unpack_from('=H', raw, 6)[0]
+    err = -struct.unpack_from('=i', raw, 16)[0]
+    if not flags & NLM_F_ACK_TLVS:
+        return err, None
+    off = 20 + (16 if flags & NLM_F_CAPPED else struct.unpack_from('=I', raw, 20)[0])
+    try:
+        for t, v in tlvs(raw[off:]):
+            if t == NLMSGERR_ATTR_MSG:
+                return err, v.split(b'\0', 1)[0].decode('utf-8', 'replace') or None
+    except CodecError:
+        pass
+    return err, None
+
+
+class FrameTx(object):
+    """A socket of the frame transmit op's own: bound, with capped ACKs and extended ACKs on, and joined to
+    nl80211's "mlme" multicast group (GROUP) when this opens, so the TX status event of a frame sent on it cannot be
+    missed (nl80211_frame_tx_status multicasts it there, and the driver can report it before the reply naming the
+    cookie arrives). request() sends one command asking for an ACK and answers the replies before that ACK; the
+    kernel's error is a TransportError (errno, extack). status(COOKIE, IFINDEX, DEADLINE) answers True (acked) or
+    False for the FRAME_TX_STATUS event of that cookie and interface, also one read while a request waited, and
+    None when DEADLINE (time.monotonic()) passed first; another cookie's or interface's event is ignored. close()
+    releases the socket and with it everything the kernel keeps per socket."""
+
+    def __init__(self, codec, family, group, sock=None):
+        self.codec = codec
+        self.family = family
+        self.seq = 0
+        self.statuses = {}  # (cookie, ifindex) -> acked, every TX status event read so far
+        s = sock if sock is not None else socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC)
+        try:
+            s.bind((0, 0))
+            s.setsockopt(SOL_NETLINK, NETLINK_CAP_ACK, 1)
+            s.setsockopt(SOL_NETLINK, NETLINK_EXT_ACK, 1)
+            s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, group)
+        except Exception:
+            s.close()
+            raise
+        self.sock = s
+
+    def _recv(self, deadline):
+        """The netlink messages of the next datagram, [] after an overrun, or None at DEADLINE."""
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None
+        ready, _, _ = select.select([self.sock], [], [], left)
+        if not ready:
+            return None
+        try:
+            data = self.sock.recv(65536)
+        except OSError as e:
+            if e.errno == errno.ENOBUFS:
+                return []  # the socket overran: events were lost; what comes next still counts
+            raise
+        return list(messages(data))
+
+    def _keep(self, raw):
+        """Keep RAW when it is a TX status event of nl80211."""
+        if struct.unpack_from('=H', raw, 4)[0] != self.family:
+            return
+        msg = self.codec.decode(raw)
+        a = msg['attrs']
+        if msg['cmd'] == 'NL80211_CMD_FRAME_TX_STATUS' and 'NL80211_ATTR_COOKIE' in a:
+            self.statuses[(a['NL80211_ATTR_COOKIE'], a.get('NL80211_ATTR_IFINDEX'))] = bool(a.get('NL80211_ATTR_ACK'))
+
+    def request(self, cmd, attrs, deadline):
+        from .transport import TransportError
+        self.seq += 1
+        msg = self.codec.build(cmd, attrs)
+        msg['header']['type'] = self.family
+        msg['header']['flags'] = NLM_F_REQUEST | NLM_F_ACK
+        msg['header']['sequence_number'] = self.seq
+        msg.encode()
+        self.sock.send(bytes(msg.data))
+        replies = []
+        while True:
+            got = self._recv(deadline)
+            if got is None:
+                raise TransportError(errno.ETIMEDOUT, 'no answer to %s before the deadline' % cmd)
+            for raw in got:
+                typ, seq = struct.unpack_from('=H', raw, 4)[0], struct.unpack_from('=I', raw, 8)[0]
+                if typ == NLMSG_ERROR and seq == self.seq:
+                    err, extack = _nlmsgerr(raw)
+                    if err:
+                        raise TransportError(err, extack or os.strerror(err), extack=extack)
+                    return replies
+                if typ == self.family and seq == self.seq:
+                    replies.append(self.codec.decode(raw))
+                elif seq == 0:
+                    self._keep(raw)
+
+    def status(self, cookie, ifindex, deadline):
+        while (cookie, ifindex) not in self.statuses:
+            got = self._recv(deadline)
+            if got is None:
+                return None
+            for raw in got:
+                if struct.unpack_from('=I', raw, 8)[0] == 0:
+                    self._keep(raw)
+        return self.statuses[(cookie, ifindex)]
 
     def close(self):
         self.sock.close()

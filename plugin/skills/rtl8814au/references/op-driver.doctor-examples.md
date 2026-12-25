@@ -85,6 +85,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "iface.send_frame": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "iface.set_bitrates": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"

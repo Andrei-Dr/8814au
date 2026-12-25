@@ -73,7 +73,11 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'wpa_ctrl',
           # added in review: no nl80211 multicast datagram was ever recorded (a connect names the network the
           # recorder joined), so events.watch is tested over the datagrams and overruns fake.with_events models
-          'events_watch'}
+          'events_watch',
+          # added in review: iface.send_frame. The recording predates the map's typing of the wiphy's TX frame
+          # types (a dump re-recorded replaces mgmt_frame_types), and no recording session sends a frame, so the
+          # frame transmit exchange and its TX status are modeled (mgmt_tx)
+          'mgmt_frame_types', 'mgmt_tx'}
 
 
 def owed():
