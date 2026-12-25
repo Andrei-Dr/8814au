@@ -18,11 +18,36 @@ never mlme_set_scan_to_timer\(
 
 rule only an abort raises the flag, and it stays up while the survey is under way
 in core/rtw_mlme.c _rtw_wait_scan_done
-order if \(_TRUE == abort\) => pmlmeext->scan_abort = _TRUE; => rtw_msleep_os\(20\);
+order if \(_TRUE == abort\) \{ => pmlmeext->scan_abort = _TRUE; => rtw_msleep_os\(20\);
 count 1 pmlmeext->scan_abort = _TRUE;
 never pmlmeext->scan_abort = abort;
 count 2 pmlmeext->scan_abort = _FALSE;
-order if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _FALSE; => rtw_indicate_scan_done\(adapter, _TRUE\); => pmlmeext->scan_abort = _FALSE; => pmlmeext->scan_aborted = _TRUE;
+order if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _FALSE; => answer = _TRUE; => pmlmeext->scan_abort = _FALSE; => pmlmeext->scan_aborted = _TRUE; => rtw_indicate_scan_done\(adapter, _TRUE\);
+
+# A survey is asked for and ended under pmlmepriv->lock, on other threads than
+# the abort's. The flag goes up under it and only against a survey that is under
+# way; an abort that met none waits for none. What a wait that ran out stores
+# is stored under it too, against the survey the flag went up for (the count of
+# surveys asked for tells it from the next), and the request is answered only
+# once the lock is let go: the answer takes the request's lock, which is taken
+# ahead of this one.
+rule the flag goes up under the lock, against a survey that is under way, or the abort waits for none
+in core/rtw_mlme.c _rtw_wait_scan_done
+order start = rtw_get_current_time\(\); => _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _TRUE; => seq = pmlmeext->survey_seq; => raised = _TRUE; => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(!raised\) => goto exit; => rtw_msleep_os\(20\);
+guard if \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _TRUE;
+
+rule a wait that ran out stores its answer under the lock, against the survey its flag went up for
+in core/rtw_mlme.c _rtw_wait_scan_done
+count 2 _enter_critical_bh\(&pmlmepriv->lock, &irqL\);
+count 2 _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
+order while \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\) && rtw_get_passing_time_ms\(start\) <= timeout_ms\) \{ => _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => \} else if \(pmlmeext->survey_seq != seq\) \{ => pmlmeext->scan_aborted = _TRUE; => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(answer\) => rtw_indicate_scan_done\(adapter, _TRUE\);
+
+rule every survey is asked for under the lock, and counted
+in core/rtw_cmd.c rtw_sitesurvey_cmd
+order padapter->mlmeextpriv\.scan_aborted = _FALSE; => padapter->mlmeextpriv\.survey_seq\+\+; => set_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\);
+count 1 survey_seq
+in core/rtw_rm.c rm_sitesurvey under CONFIG_RTW_80211K
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => rtw_sitesurvey_cmd\(prm->psta->padapter, &parm\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
 
 rule a wait that ran out answers nothing itself: the survey's end does, as aborted
 in core/rtw_mlme.c _rtw_wait_scan_done

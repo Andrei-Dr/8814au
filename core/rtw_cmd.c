@@ -1247,10 +1247,14 @@ u8 rtw_sitesurvey_cmd(_adapter *padapter, struct sitesurvey_parm *pparm)
 	/*
 	 * An abort is of the survey it was raised against. One whose survey was
 	 * ended without its state machine (a suspend, the scan timeout) is not
-	 * carried into this one.
+	 * carried into this one. The count tells an abort that waits which
+	 * survey its flag went up against. All of it with pmlmepriv->lock,
+	 * which every caller holds: an abort raises its flag and stores its
+	 * answer under it.
 	 */
 	padapter->mlmeextpriv.scan_abort = _FALSE;
 	padapter->mlmeextpriv.scan_aborted = _FALSE;
+	padapter->mlmeextpriv.survey_seq++;
 
 	set_fwstate(pmlmepriv, _FW_UNDER_SURVEY);
 

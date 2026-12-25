@@ -6463,7 +6463,7 @@ perl s/(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/$1\t\t\tpmlmeext->scan_abort = 
 
 mutant regression 3403 (scan-abort.rules): a wait that aborts nothing writes the flag: it wipes another caller's abort
 file core/rtw_mlme.c
-perl s/\tif \(_TRUE == abort\)\n\t\tpmlmeext->scan_abort = _TRUE;/\tpmlmeext->scan_abort = abort;/
+perl s/\t\t\tpmlmeext->scan_abort = _TRUE;\n\t\t\tseq = /\t\t\tpmlmeext->scan_abort = abort;\n\t\t\tseq = /
 
 mutant regression 3404 (scan-abort.rules): a timer that is not armed is armed: a survey command more than the survey has steps starts a survey of its own
 file include/osdep_service_linux.h
@@ -6504,6 +6504,38 @@ perl s/\trtw_scan_wait_completed\(padapter\);\n\n\t_rtw_iface_undersurvey_chk/\t
 mutant regression 3413 (scan-abort.rules): a wait for the survey's end raises the abort
 file core/rtw_mlme.c
 perl s/_rtw_wait_scan_done\(adapter, _FALSE, ss->scan_timeout_ms\);/_rtw_wait_scan_done(adapter, _TRUE, ss->scan_timeout_ms);/
+
+mutant regression 3523 (scan-abort.rules): the abort's flag goes up with no survey under way: one asked for next is cleared of it, waited on and answered aborted after its whole length
+file core/rtw_mlme.c
+perl s/\t\tif \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{\n(\t\t\tpmlmeext->scan_abort = _TRUE;\n\t\t\tseq = pmlmeext->survey_seq;\n\t\t\traised = _TRUE;\n)\t\t\}\n/$1/
+
+mutant regression 3524 (scan-abort.rules): the abort's flag goes up outside the lock a survey is asked for under
+file core/rtw_mlme.c
+perl s/(\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\n\t\tif \(!raised\))/$2/; s/(\t\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\t\tif \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{\n\t\t\tpmlmeext->scan_abort = _TRUE;)/$1\t\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n$2/
+
+mutant regression 3525 (scan-abort.rules): an abort that met no survey waits for one asked for since and stores its answer against it
+file core/rtw_mlme.c
+perl s/\n\t\tif \(!raised\)\n\t\t\tgoto exit;\n//
+
+mutant regression 3526 (scan-abort.rules): a wait that ran out stores its answer after the lock is let go: the survey's end in between leaves it up
+file core/rtw_mlme.c
+perl s/(\t\t\} else \{\n(?:\t\t\t[^\n]*\n)+?)(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/\t\t} else {\n\t\t\tanswer = _FALSE;\n\t\t}\n\t\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n\t\t_enter_critical_bh(&pmlmepriv->lock, &irqL);\n\t\tif (raised) {\n$2/
+
+mutant regression 3527 (scan-abort.rules): a wait that ran out stores its answer against a survey asked for after the one its flag went up for
+file core/rtw_mlme.c
+perl s/\t\t\} else if \(pmlmeext->survey_seq != seq\) \{\n[^\n]*\n//
+
+mutant regression 3528 (scan-abort.rules): the request is answered under the lock: the answer takes the request's lock, which is taken ahead of it
+file core/rtw_mlme.c
+perl s/\t\t\tanswer = _TRUE;\n/\t\t\trtw_indicate_scan_done(adapter, _TRUE);\n/
+
+mutant regression 3529 (scan-abort.rules): a survey asked for is not counted: an abort cannot tell it from the one before
+file core/rtw_cmd.c
+perl s/\tpadapter->mlmeextpriv\.survey_seq\+\+;\n//
+
+mutant regression 3530 (scan-abort.rules): the survey of a measurement request is asked for outside the lock
+file core/rtw_rm.c
+perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\trtw_sitesurvey_cmd\(prm->psta->padapter, &parm\);\n)\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/
 
 mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
 file core/rtw_rm.c
