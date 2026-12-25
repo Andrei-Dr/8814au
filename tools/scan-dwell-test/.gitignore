@@ -3,3 +3,4 @@ scan_dwell_test
 mutant.*/
 rm_test
 rm_extract.h
+cmd_extract.h

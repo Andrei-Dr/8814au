@@ -32,9 +32,10 @@ check: $(OUT) $(RM)
 $(OUT): main.c $(HDRS)
 	$(CC) $(CFLAGS) -o $@ main.c
 
-# The survey of a radio measurement request, on rm_sitesurvey() cut out of its
-# file whole: the duration a peer names never becomes the channel timer's dwell.
-$(RM): rm_test.c rm_shim.h rm_extract.h
+# The survey of a radio measurement request, on rm_sitesurvey() and the
+# rtw_sitesurvey_cmd() it asks, cut out of their files whole: the duration a
+# peer names sets no timer.
+$(RM): rm_test.c rm_shim.h rm_extract.h cmd_extract.h
 	$(CC) $(CFLAGS) $(RM_WARN) -o $@ rm_test.c
 
 rm_extract.h: $(CORE)/rtw_rm.c
@@ -42,8 +43,12 @@ rm_extract.h: $(CORE)/rtw_rm.c
 	@grep -q '^int rm_sitesurvey(' $@ && grep -q '^}' $@ || \
 		{ echo "$@: rm_sitesurvey() not found in $<"; rm -f $@; exit 1; }
 
+cmd_extract.h: $(CORE)/rtw_cmd.c
+	awk '/^u8 rtw_sitesurvey_cmd\(/ { p = 1; n++ } p { print } p && /^}/ { p = 0 } END { exit n == 1 ? 0 : 1 }' $< > $@ || \
+		{ echo "$ rtw_sitesurvey_cmd() not found in $<"; rm -f $@; exit 1; }
+
 mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(RM) rm_extract.h *.dSYM mutant.*
+	rm -rf $(OUT) $(RM) rm_extract.h cmd_extract.h *.dSYM mutant.*
