@@ -798,15 +798,6 @@
       "doc": "frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe())"
     },
     {
-      "name": "tx_inject_req_ignored",
-      "guard": [],
-      "kind": "counter",
-      "scope": "interface",
-      "unit": "frames",
-      "domain": "policy",
-      "doc": "injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna or short preamble in a header with the TX flags field, HT greenfield, an RTS no station would answer, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included"
-    },
-    {
       "name": "tx_urb_err_transient",
       "guard": [],
       "kind": "counter",
@@ -859,6 +850,15 @@
       "unit": "events",
       "domain": "firmware",
       "doc": "firmware uploads run again after a failed one, since the probe"
+    },
+    {
+      "name": "tx_inject_req_ignored",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "frames",
+      "domain": "policy",
+      "doc": "injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna or short preamble in a header with the TX flags field, HT greenfield, an RTS no station would answer, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included"
     },
     {
       "name": "bf_su_bfee",
