@@ -72,10 +72,29 @@ static void test_every_tu(void)
 	}
 }
 
+/*
+ * A request that gets no survey (the interface is busy, or inside a scan
+ * hold-off): one that named a dwell was not carried out, and is reported
+ * aborted; one that named none keeps its answer, complete from the last
+ * survey's results unless it was refused.
+ */
+static void test_unrun(void)
+{
+	unsigned ms;
+
+	CHECK(rtw_scan_unrun_aborted(0, 0) == 0);
+	CHECK(rtw_scan_unrun_aborted(1, 0) == 1);
+	CHECK(rtw_scan_unrun_aborted(0, 103) == 1);
+	CHECK(rtw_scan_unrun_aborted(1, 103) == 1);
+	for (ms = 1; ms <= 0xffff; ms++)
+		CHECK(rtw_scan_unrun_aborted(0, (u16)ms) == 1 && rtw_scan_unrun_aborted(1, (u16)ms) == 1);
+}
+
 int main(void)
 {
 	test_fixed();
 	test_every_tu();
+	test_unrun();
 	if (t_failures) {
 		fprintf(stderr, "scan-dwell-test: %lu of %lu checks FAILED\n", t_failures, t_checks);
 		return 1;
