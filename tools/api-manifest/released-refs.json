@@ -1,7 +1,7 @@
 {
-  "about": "The reference names each entry of the skill served at release v1.2.1 (commit c475eed869bc25b1d9598b82f79877b93dc61529): the references/*.md files its manifest.json lists there. A client reads a reference by its name, so docs.py fails while one of them is made no more. Regenerate after each release: tools/api-manifest/docs.py --released <tag>. Only a major bump of the catalog retires a name, by taking it out here.",
-  "catalog": "1.3",
-  "commit": "c475eed869bc25b1d9598b82f79877b93dc61529",
+  "about": "The reference names each entry of the skill served at release v1.2.4 (commit 6cfd20ac80ca4c599b13f62f63f47a0f8a7ea83d): the references/*.md files its manifest.json lists there. A client reads a reference by its name, so docs.py fails while one of them is made no more. Regenerate after each release: tools/api-manifest/docs.py --released <tag>. Only a major bump of the catalog retires a name, by taking it out here.",
+  "catalog": "2.4",
+  "commit": "6cfd20ac80ca4c599b13f62f63f47a0f8a7ea83d",
   "names": {
     "rtl8814au": [
       "references/capture-engine.md",
@@ -23,6 +23,8 @@
       "references/object-api.md",
       "references/op-adapter.capabilities.md",
       "references/op-adapter.list.md",
+      "references/op-adapter.set_wiphy_params.md",
+      "references/op-adapter.wiphy_params.md",
       "references/op-ap.md",
       "references/op-counters.read.md",
       "references/op-counters.telemetry-examples.md",
@@ -35,6 +37,8 @@
       "references/op-iface.del.md",
       "references/op-iface.info.md",
       "references/op-iface.list.md",
+      "references/op-iface.send_frame.md",
+      "references/op-iface.set_bitrates.md",
       "references/op-iface.set_channel.md",
       "references/op-iface.set_mac.md",
       "references/op-iface.set_monitor_flags.md",
@@ -72,6 +76,10 @@
       "references/schema-ApClient.md",
       "references/schema-ApStatus.md",
       "references/schema-ApiVersions.md",
+      "references/schema-BitrateBand.md",
+      "references/schema-BitrateBandResult.md",
+      "references/schema-BitrateBands.md",
+      "references/schema-Bitrates.md",
       "references/schema-Bss.md",
       "references/schema-BssStatus.md",
       "references/schema-BssStatusResult.md",
@@ -104,6 +112,7 @@
       "references/schema-FcsfailActive.md",
       "references/schema-FlagVerdict.md",
       "references/schema-Frame.md",
+      "references/schema-FrameSent.md",
       "references/schema-Freq.md",
       "references/schema-Identity.md",
       "references/schema-IfaceDeleted.md",
@@ -156,7 +165,9 @@
       "references/schema-Telemetry.md",
       "references/schema-TxPower.md",
       "references/schema-TxPowerMode.md",
-      "references/schema-TxPowerModeResult.md"
+      "references/schema-TxPowerModeResult.md",
+      "references/schema-WiphyParams.md",
+      "references/schema-WiphyThreshold.md"
     ],
     "rtl8814au-mcp": [
       "references/capture-engine.md",
@@ -173,6 +184,8 @@
       "references/monitor-flags.md",
       "references/op-adapter.capabilities.md",
       "references/op-adapter.list.md",
+      "references/op-adapter.set_wiphy_params.md",
+      "references/op-adapter.wiphy_params.md",
       "references/op-ap.md",
       "references/op-counters.read.md",
       "references/op-counters.telemetry-examples.md",
@@ -185,6 +198,8 @@
       "references/op-iface.del.md",
       "references/op-iface.info.md",
       "references/op-iface.list.md",
+      "references/op-iface.send_frame.md",
+      "references/op-iface.set_bitrates.md",
       "references/op-iface.set_channel.md",
       "references/op-iface.set_mac.md",
       "references/op-iface.set_monitor_flags.md",
@@ -222,6 +237,10 @@
       "references/schema-ApClient.md",
       "references/schema-ApStatus.md",
       "references/schema-ApiVersions.md",
+      "references/schema-BitrateBand.md",
+      "references/schema-BitrateBandResult.md",
+      "references/schema-BitrateBands.md",
+      "references/schema-Bitrates.md",
       "references/schema-Bss.md",
       "references/schema-BssStatus.md",
       "references/schema-BssStatusResult.md",
@@ -254,6 +273,7 @@
       "references/schema-FcsfailActive.md",
       "references/schema-FlagVerdict.md",
       "references/schema-Frame.md",
+      "references/schema-FrameSent.md",
       "references/schema-Freq.md",
       "references/schema-Identity.md",
       "references/schema-IfaceDeleted.md",
@@ -306,8 +326,10 @@
       "references/schema-Telemetry.md",
       "references/schema-TxPower.md",
       "references/schema-TxPowerMode.md",
-      "references/schema-TxPowerModeResult.md"
+      "references/schema-TxPowerModeResult.md",
+      "references/schema-WiphyParams.md",
+      "references/schema-WiphyThreshold.md"
     ]
   },
-  "release": "v1.2.1"
+  "release": "v1.2.4"
 }
