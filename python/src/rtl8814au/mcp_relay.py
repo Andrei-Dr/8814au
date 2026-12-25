@@ -75,8 +75,8 @@ MAX_LINE_CONTAINERS = 1 << 18       # an honest line holds a few per frame row: 
 # A line nested deeper than MAX_LINE_DEPTH is not decoded either, decided on its bytes (_jsonline has the
 # reason for the number): the decoder's own RecursionError comes at a depth each interpreter sets for itself.
 MAX_LINE_DEPTH = _jsonline.MAX_DEPTH
-SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
-        'same rtl8814au on both hosts')
+SKEW = ('the radio host runs another SDK or driver API: there sdk %s, driver API %s; here sdk %s, driver API %s. '
+        'Install the same rtl8814au on both hosts')
 
 
 def close_grace(timeout_ms):
