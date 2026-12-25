@@ -7,6 +7,8 @@
 # queue (main.c).
 #
 #   make check          every case, under ASan and UBSan
+#                       twice: as the default build, and as a build of
+#                       two interfaces (CONFIG_CONCURRENT_MODE)
 #
 CC ?= cc
 INC ?= ../../include
@@ -18,15 +20,20 @@ WARN := -Wall -Wextra -Werror
 CUT_WARN := -Wno-shadow -Wno-unused -Wno-unused-parameter
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(CUT_WARN) $(SAN)
 OUT := scan_abort_test
+CONC := scan_abort_test_conc
 EXTRACTS := wait_extract.h hdl_extract.h cmd_extract.h
 
 .PHONY: check clean
 
-check: $(OUT)
+check: $(OUT) $(CONC)
 	./$(OUT)
+	./$(CONC)
 
 $(OUT): main.c shim.h $(EXTRACTS)
 	$(CC) $(CFLAGS) -o $@ main.c
+
+$(CONC): main.c shim.h $(EXTRACTS)
+	$(CC) $(CFLAGS) -DCONFIG_CONCURRENT_MODE -o $@ main.c
 
 # five functions, in the order the file has them
 wait_extract.h: $(CORE)/rtw_mlme.c
@@ -42,4 +49,4 @@ cmd_extract.h: $(CORE)/rtw_cmd.c
 		{ echo "$@: rtw_sitesurvey_cmd() not found in $<"; rm -f $@; exit 1; }
 
 clean:
-	rm -rf $(OUT) $(OUT).dSYM $(EXTRACTS)
+	rm -rf $(OUT) $(OUT).dSYM $(CONC) $(CONC).dSYM $(EXTRACTS)

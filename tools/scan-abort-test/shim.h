@@ -7,6 +7,8 @@
  *
  * Configuration: none of CONFIG_P2P, CONFIG_LPS, CONFIG_P2P_PS. They add
  * branches that do not change when an abort ends a survey.
+ * CONFIG_CONCURRENT_MODE is the second build of the Makefile: an interface
+ * whose request rides a buddy's survey.
  */
 #ifndef SCAN_ABORT_SHIM_H
 #define SCAN_ABORT_SHIM_H
@@ -63,6 +65,9 @@ struct ss_res {
 struct mlme_priv {
 	u32 fw_state;
 	int lock;
+#ifdef CONFIG_CONCURRENT_MODE
+	u8 scanning_via_buddy_intf;	/* its request rides a buddy's survey: under survey, with none of its own */
+#endif
 	int scan_mode;
 	systime scan_start_time;
 	_timer scan_to_timer;

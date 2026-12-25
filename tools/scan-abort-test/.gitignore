@@ -1,3 +1,5 @@
 scan_abort_test
 *.dSYM
 *_extract.h
+scan_abort_test_conc
+scan_abort_test_conc.dSYM/
