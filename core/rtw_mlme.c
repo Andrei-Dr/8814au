@@ -2221,8 +2221,11 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 			 * Still under way: the caller is the command thread, which
 			 * runs the survey's steps, or a step is slow. The flag
 			 * stays up for the survey to read, and the survey's end
-			 * answers the request: once, and not while it runs.
+			 * answers the request: once, and not while it runs. As
+			 * aborted, which is what a wait that ran out always
+			 * answered.
 			 */
+			pmlmeext->scan_aborted = _TRUE;
 			RTW_INFO(FUNC_NDEV_FMT"waiting for scan_abort time out!\n", FUNC_NDEV_ARG(adapter->pnetdev));
 		}
 	}

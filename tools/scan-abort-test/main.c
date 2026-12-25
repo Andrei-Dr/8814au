@@ -236,8 +236,31 @@ int main(void)
 	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
 	CHECK("no channel after the abort", visits == 1);
 	CHECK("the request is answered once", answers == 1);
-	CHECK("the answer is aborted", last_aborted);
+	CHECK("the answer is complete, as without a named dwell it always was", !last_aborted);
 	CHECK("the flag is down", !e->scan_abort);
+
+	reset("abort without a wait in a 100 ms dwell");
+	start_survey(0);
+	advance(30);
+	rtw_scan_abort_no_wait(&adapter);
+	advance(2);
+	CHECK("ended, answered once, complete", !under_survey() && answers == 1 && indications == 1 && !last_aborted);
+
+	reset("abort by the command thread in a 100 ms dwell");
+	start_survey(0);
+	advance(30);
+	on_cmd_thread = true;
+	pass = rtw_scan_abort_timeout(&adapter, 200);
+	CHECK("the wait runs out", pass >= 200 && under_survey());
+	CHECK("not answered before the survey ends", answers == 0 && indications == 0);
+	on_cmd_thread = false;
+	drain();
+	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
+	CHECK("answered once, aborted, as a wait that ran out always was", answers == 1 && indications == 1 && last_aborted);
+	CHECK("no channel after the abort", visits == 1);
+	start_survey(0);
+	advance(SURVEY_TO * N_CH + 50);
+	CHECK("the next survey is answered complete", answers == 2 && !last_aborted && visits == 1 + N_CH);
 
 	reset("abort in a 5000 ms dwell");
 	start_survey(5000);

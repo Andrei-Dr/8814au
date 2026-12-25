@@ -16639,8 +16639,14 @@ static bool scan_abort_hdl(_adapter *adapter)
 				);
 		}
 		pmlmeext->scan_abort = _FALSE;
-		/* for the survey's end, which answers the request (rtw_surveydone_event_callback()) */
-		pmlmeext->scan_aborted = _TRUE;
+		/*
+		 * For the survey's end, which answers the request
+		 * (rtw_surveydone_event_callback()): a request that named a
+		 * dwell and was cut short is answered as aborted. One that
+		 * named none keeps the answer it always had, complete.
+		 */
+		if (ss->duration)
+			pmlmeext->scan_aborted = _TRUE;
 		ret = _TRUE;
 	}
 
