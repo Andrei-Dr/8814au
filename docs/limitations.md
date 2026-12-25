@@ -52,8 +52,9 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   and a change the driver does not know are refused now, so a hostapd `fragm_threshold` under 2346 meets the
   refusal where it used to be accepted and not applied (leave it unset, or -1 for off).
 - No power save in the default build (`CONFIG_POWER_SAVING = n`: no LPS, no IPS): `iw dev <if> set power_save on`
-  and `iwconfig <if> power on` are refused with EOPNOTSUPP, and `get power_save` answers `off`, the radio's
-  state. A build with power save takes "on" and enters LPS only as a station linked to an AP.
+  and `iwconfig <if> power on` are accepted, as they always were, and nothing sleeps. `get power_save` then answers
+  `on`: the kernel answers it from the last request it accepted, not from the radio (see "Power save" in
+  [options.md](options.md)). A build with power save enters LPS only as a station linked to an AP.
 - In `iw dev <if> station dump`, `rx bitrate` names no short guard interval: the chip's receive status carries
   none, so a frame sent with it shows the long one's bitrate (about 10% low). `rx bytes` counts the data frames
   as they arrived, before reordering and the replay check, so a duplicate the reorder window drops counts

@@ -3,7 +3,7 @@
 """Adapters and interfaces of this driver: adapter.list, adapter.capabilities, iface.list, iface.info."""
 import re
 
-from .op_power_save import power_save
+from .op_power_save import power_save, power_save_state
 from .op_txpower import channel_max
 from .ops import op
 
@@ -60,8 +60,10 @@ def iface_info(ctx, ifname):
                 'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
                 'tx_power_mbm': a.get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'),
                 'channel_max_mbm': channel_max(live, now)[1],
-                # the monitor vif has no power save (the driver refuses it): cfg80211's flag there means nothing
-                'power_save': None if live.role(ifname) == 'vif' else power_save(ctx, now),
+                # the monitor vif has no power save (the driver refuses it): cfg80211's flag there means nothing.
+                # The state is the driver's own answer (its ethtool -S row), the request is cfg80211's echo
+                'power_save': None if live.role(ifname) == 'vif' else power_save_state(ctx, now),
+                'power_save_requested': None if live.role(ifname) == 'vif' else power_save(ctx, now),
                 'up':bool(link and link['up'])})
     return out
 

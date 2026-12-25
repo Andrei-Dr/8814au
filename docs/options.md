@@ -121,6 +121,24 @@ The ranges are the widths of the register fields, so a value is never cut down o
     its own.
   - `igi`: the legacy debug ioctl (`CONFIG_RTW_LEGACY_IOCTL`, off by default) can write the gain register directly.
 
+## Power save
+
+`iw dev <if> set power_save on|off` (NetworkManager's power save setting, the SDK's `iface.set_power_save`) is
+accepted by every build. What it does depends on the build:
+
+- **The default build (`CONFIG_POWER_SAVING = n`) cannot sleep.** "On" is accepted and recorded, and the radio stays
+  awake. `iw dev <if> get power_save` then answers `on`: the kernel answers that read by itself, from the last
+  request it accepted, and never asks the driver. Read it as "what was asked for", not as "what the radio does". A
+  new interface starts `off` in this build, whatever `rtw_power_mgnt` was given at load.
+- **A build with `CONFIG_POWER_SAVING = y`** (compile-only, see the table below) enters its low power state only
+  while the interface is a station linked to an AP, the module was loaded with `rtw_power_mgnt` other than 0, and
+  power save was not turned off; `get power_save` answers `on` outside those conditions too, for the same reason.
+- **Where the true state is read.** The driver answers it itself, in `ethtool -S <if>`: the row `power_save` is 1
+  when power save can run on the interface (the build has it, the module was loaded with `rtw_power_mgnt` other
+  than 0, it is asked for, and the interface is a station), and 0 otherwise; in the default build it is always 0.
+  The SDK's `iface.info` reports that row as `power_save` and the kernel's read as `power_save_requested`; from a
+  module built before the row, `power_save` is null (unknown). The result of `iface.set_power_save` is the request.
+
 ## Build options
 
 The Makefile and `include/autoconf.h` carry feature switches that the default build leaves off. This table says what

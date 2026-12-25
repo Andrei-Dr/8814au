@@ -6,9 +6,13 @@ cfg80211 keeps the state per interface (wdev->ps) and answers GET_POWER_SAVE
 from it. It calls the driver's set_power_mgmt only when a request changes that
 state, and (the kernel's cfg80211, not this tree) again when a station interface
 comes up. This driver (cfg80211_rtw_set_power_mgmt, os_dep/linux/ioctl_cfg80211.c)
-refuses the monitor vif, which has no power save of its own, and in a build
-without LPS (the default: CONFIG_POWER_SAVING = n) refuses "on" with EOPNOTSUPP,
-reported as unsupported, so the state stays off; otherwise it records the state.
+records the request in every build and answers 0, and refuses only the monitor
+vif, which has no power save of its own. So the state read back is the last
+request cfg80211 accepted, not what the radio does: a build without LPS (the
+default: CONFIG_POWER_SAVING = n) takes "on", reads back on, and never sleeps.
+What the radio can do with the request is the driver's own answer, its ethtool -S
+row power_save, which iface.info reports as power_save beside the request
+(power_save_requested).
 A build with LPS enters low power only as a station associated with an AP:
 PS_RDY_CHECK (core/rtw_pwrctrl.c) refuses an AP, mesh, ad hoc or monitor
 interface and a power save turned off, and the LPS entry checks WIFI_ASOC_STATE.
@@ -25,11 +29,30 @@ from .transport import TransportError
 
 PREFIX = 'NL80211_PS_'
 FIX = 'iface.set_type'
+# the driver's ethtool -S row that says whether power save can run on the interface (include/rtw_ps_state.h)
+ROW = 'power_save'
+
+
+def power_save_state(ctx, i):
+    """Whether power save can run on interface I, from the driver: its ethtool -S row power_save (1 when the build
+    has LPS, the module was loaded with power save, power save is asked for and the interface is a station). True,
+    False, or None when the module has no such row (a build from before the row) or the interface answers no
+    ethtool -S: never the kernel's echo of the request in its place. Any other error is the call's."""
+    try:
+        names, values = ctx.transport.ethtool_stats(i['ifname'])
+    except TransportError as e:
+        if e.errno == errno.EOPNOTSUPP:
+            return None
+        raise
+    if ROW not in names:
+        return None
+    return bool(values[names.index(ROW)])
 
 
 def power_save(ctx, i):
-    """The power save state cfg80211 keeps for interface I (GET_POWER_SAVE): True, False, or None when the kernel
-    has none (EOPNOTSUPP: the wiphy has no set_power_mgmt). Any other error is the call's."""
+    """The power save state cfg80211 keeps for interface I (GET_POWER_SAVE), which is the last request it accepted
+    and not what the radio does (power_save_state says that): True, False, or None when the kernel has none
+    (EOPNOTSUPP: the wiphy has no set_power_mgmt). Any other error is the call's."""
     try:
         msgs = ctx.transport.nl80211('NL80211_CMD_GET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
     except TransportError as e:
@@ -81,19 +104,7 @@ def iface_set_power_save(ctx, ifname, enabled):
         warnings.append('%s is a %s interface: the driver records power save and enters it only while the interface '
                         'is a station linked to an AP' % (ifname, now['iftype']))
     state = m.value('nl80211_ps_state', PREFIX + ('ENABLED' if enabled else 'DISABLED'))
-    try:
-        ctx.nl80211('NL80211_CMD_SET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': i['ifindex'],
-                                                   'NL80211_ATTR_PS_STATE': state})
-    except TransportError as e:
-        if enabled and e.errno == errno.EOPNOTSUPP:
-            # cfg80211_rtw_set_power_mgmt: a build without LPS refuses "on" before it stores it, so cfg80211 keeps
-            # the state it had
-            raise Rtl8814auError('unsupported', 'this build of the driver has no power save (no LPS: it is built '
-                                 'with CONFIG_POWER_SAVING = n) and refused power save on; nothing changed',
-                                 errno=e.errno, extack=e.extack,
-                                 hint='iface.info {"ifname": "%s"} shows the state in force; a build with '
-                                 'CONFIG_POWER_SAVING = y takes it' % ifname)
-        raise
+    ctx.nl80211('NL80211_CMD_SET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_PS_STATE': state})
     if ctx.dry_run:
         return Result(result, changed=True, previous={'enabled': before}, warnings=warnings)
     try:

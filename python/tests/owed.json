@@ -133,8 +133,8 @@
     },
     {
       "id": "power_save",
-      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif) except on in a build without LPS, refused with EOPNOTSUPP (w['lps'] models a build with it), and an interface starting off (the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT by default)",
-      "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
+      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif, in every build), and an interface starting off (the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT by default, and always in a build without LPS); and the driver's ethtool -S row power_save (include/rtw_ps_state.h): 1 when the build has LPS, the module was loaded with power save, power save is asked for on the interface and the interface is a station, else 0 (world 'ps_row': {'lps', 'leisure'}; a world without it is a module from before the row)",
+      "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station, with ethtool -S power_save after each, from the default build and from a build with CONFIG_POWER_SAVING = y loaded with rtw_power_mgnt=1"
     },
     {
       "id": "scan_run",

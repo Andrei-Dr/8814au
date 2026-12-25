@@ -105,7 +105,7 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
              F.world(base_mbm=F.MODELED_BASE_MBM)),
-            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': True}, dict(F.world(iftype='station'), lps=True)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': True}, F.world(iftype='station')),
             ('iface.set_bitrates', {'ifname': 'wlan0', 'bands': {'2ghz': {'legacy': [1, 2]}}}, F.world()),
             ('adapter.set_wiphy_params', {'adapter': 'phy0', 'retry_short': 48, 'retry_long': 48}, F.world()),
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),

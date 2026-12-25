@@ -124,8 +124,8 @@ RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_PO
 MODELED_BASE_MBM = 1800
 # the power save state cfg80211 keeps for an interface that is up (owed: power_save): cfg80211 starts it from
 # WIPHY_FLAG_PS_ON_BY_DEFAULT, which the driver clears unless rtw_power_mgnt asks for power save (it does not by
-# default), and asks the driver for it at interface up, taking it as off when the driver refuses: a build without
-# power save refuses "on" (cfg80211_rtw_set_power_mgmt). A test that needs the other sets ifaces[n]['ps']
+# default, and never in a build without power save), and hands it to the driver at interface up, which records it
+# (cfg80211_rtw_set_power_mgmt answers 0 in every build). A test that needs the other sets ifaces[n]['ps']
 DEFAULT_PS = False
 PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
             True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
@@ -654,8 +654,8 @@ class FakeTransport(Transport):
             return self._set_tx_bitrate_mask(attrs)
         if cmd == 'NL80211_CMD_SET_POWER_SAVE':
             # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
-            # monitor vif (cfg80211_rtw_set_power_mgmt), then "on" in a build without LPS (EOPNOTSUPP: the default
-            # build; w['lps'] models one with power save), else records it, and cfg80211 keeps the new state
+            # monitor vif (cfg80211_rtw_set_power_mgmt) and records every other request in every build (0, with or
+            # without LPS), and cfg80211 keeps the new state: the read is the request, not what the radio does
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             self.model('power_save')
             on = attrs['NL80211_ATTR_PS_STATE'] == PS_STATE[True]
@@ -663,8 +663,6 @@ class FakeTransport(Transport):
                 return []
             if i.get('vif'):
                 raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
-            if on and not self.w.get('lps'):
-                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
             i['ps'] = on
             return []
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' not in attrs:
@@ -1062,6 +1060,15 @@ class FakeTransport(Transport):
                     (p['chplan'], p['country']), p['pending'] = p['pending'], None
             names += list(PLAN_ROWS)
             values += [p['chplan'], p['country']]
+        row = self.w.get('ps_row')
+        if row is not None:
+            # the driver's power_save row (include/rtw_ps_state.h): the build has LPS, the module was loaded with
+            # power save, power save is asked for on the interface and the interface is a station
+            self.model('power_save')
+            i = self.w['ifaces'][ifname]
+            names += ['power_save']
+            values += [int(bool(row.get('lps') and row.get('leisure', True) and i.get('ps', DEFAULT_PS)
+                                and i['iftype'] == IFTYPE['station']))]
         if self.w.get('live_gauges'):
             self.model('fcsfail_gauges')
             wiphy = self.w['ifaces'][ifname]['wiphy']

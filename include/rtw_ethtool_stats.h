@@ -259,6 +259,9 @@ RTW_STAT(tx_urb_err_transient, counter, interface, URBs, usb, ATOMIC_READ(&tx->t
 RTW_STAT(tx_urb_err_stall, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_stall))	/* bulk-out transfers that completed with -EPIPE: the endpoint is halted, and the halt is not cleared */
 RTW_STAT(tx_urb_err_last, gauge, interface, code, usb, READ_ONCE(tx->tx_urb_err_last))	/* the errno of the last of those, as a positive number (71 is EPROTO); 0 if none */
 
+/* power save: what the radio can do with the request, where `iw get power_save` is only the request (rtw_ps_state.h) */
+RTW_STAT(power_save, gauge, interface, flag, policy, rtw_ps_can_run(RTW_PS_LPS_BUILT, adapter_to_pwrctl(self)->bLeisurePs, rtw_cfg80211_pwr_mgmt(self), MLME_IS_STA(self)))	/* 1 when power save can run on this interface: the build has LPS (CONFIG_POWER_SAVING = y), the module was loaded with power save (rtw_power_mgnt other than 0), power save is asked for (iw set power_save on) and the interface is a station; the radio then sleeps while it is linked to an AP and idle. 0 otherwise, and always in the default build, whatever iw get power_save answers */
+
 /* the firmware download of the last bring-up of the chip */
 RTW_STAT(fw_ready, gauge, device, flag, firmware, hal->bFWReady)	/* 1 when the chip runs the firmware; 0 when the download failed (the log says where) and the interface runs without it */
 RTW_STAT(fw_dl_ms, gauge, device, ms, firmware, hal->fw_dl_ms)	/* how long the last firmware download took, its retries included */

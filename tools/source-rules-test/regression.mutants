@@ -6225,17 +6225,17 @@ mutant regression 3169 (stbc-cap.rules): the dropped STBC bits are noted at a le
 file os_dep/linux/os_intfs.c
 perl s/pr_notice_once\("%s: rtw_stbc_cap=0x%x: /pr_debug("%s: rtw_stbc_cap=0x%x: /
 
-mutant regression 3260 (power-save.rules): a build without LPS takes power save on again and reads it back as on
+mutant regression 3260 (power-save.rules): a build without LPS refuses power save on, where every build took it
 file os_dep/linux/ioctl_cfg80211.c
-perl s/\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n\t\treturn -EOPNOTSUPP;\n//
+perl s/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n)(\tRTW_INFO\(FUNC_NDEV_FMT" enabled:%u, timeout:%d)/$1\tif (enabled && !rtw_cfg80211_has_lps())\n\t\treturn -EOPNOTSUPP;\n\n$2/
 
 mutant regression 3261 (power-save.rules): the build is said to have LPS whatever it compiles
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(rtw_cfg80211_has_lps\(void\)\n\{\n#ifdef CONFIG_LPS\n\treturn true;\n#else\n)\treturn false;/$1\treturn true;/
 
-mutant regression 3262 (power-save.rules): "on" is stored before it is refused
+mutant regression 3262 (power-save.rules): the request is recorded only in a build with LPS
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n)/\trtw_wdev_priv->power_mgmt = enabled;\n$1/
+perl s/\n\trtw_wdev_priv->power_mgmt = enabled;\n/\n\tif (rtw_cfg80211_has_lps())\n\t\trtw_wdev_priv->power_mgmt = enabled;\n/
 
 mutant regression 3263 (scan-dwell.rules): the survey's channel timer runs for its own time again, whatever dwell the request named
 file core/rtw_mlme_ext.c
@@ -6592,3 +6592,27 @@ perl s/\tpadapter->mlmeextpriv\.dtim = 0;/\tpadapter->mlmeextpriv.dtim = dtim;/
 mutant regression 3467 (beacon-link.rules): a disconnect leaves the link's DTIM period for the station dump of the next
 file core/rtw_mlme_ext.c
 perl s/\tpmlmeext->dtim = 0;\n//
+
+mutant regression 3481 (power-save.rules): a build without LPS advertises power save on by default again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(rtw_cfg80211_has_lps\(\) && regsty->power_mgnt != PS_MODE_ACTIVE\)\n/\tif (regsty->power_mgnt != PS_MODE_ACTIVE)\n/
+
+mutant regression 3482 (power-save.rules): the flag a kernel with power save on by default set is no longer cleared
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\telse\n\t\twiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;\n//
+
+mutant regression 3483 (power-save.rules): a request that was recorded is answered with an error
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(rtw_lps_ctrl_wk_cmd\(padapter, LPS_CTRL_LEAVE_CFG80211_PWRMGMT, 0\);\n#endif\n\n)\treturn 0;/$1\treturn -EOPNOTSUPP;/
+
+mutant regression 3484 (power-save.rules): power save is said to run in a build without LPS
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return leisure_ps && requested && station;/
+
+mutant regression 3485 (power-save.rules): power save is said to run on an interface that is no station
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return lps_built && leisure_ps && requested;/
+
+mutant regression 3486 (power-save.rules): power save is said to run in a module loaded with power save off
+file include/rtw_ps_state.h
+perl s/return lps_built && leisure_ps && requested && station;/return lps_built && requested && station;/
