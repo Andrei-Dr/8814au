@@ -164,5 +164,6 @@ each one is worth in this fork:
 | `CONFIG_BT_COEXIST` | | unsupported: the Bluetooth coexistence sources are not in the tree |
 | `CONFIG_FW_C2H_REG` | | unsupported: it does not compile for this chip, whose firmware reports arrive as packets |
 | `CONFIG_RTW_MESH` | | unsupported: the mesh code does not compile against current kernels and has never been run |
+| `CONFIG_LPS_CHK_BY_TP` (leave power save by throughput) | | unsupported: the thresholds it reads are defined nowhere in the tree |
 
 Switches that are not in the table are not covered by it.

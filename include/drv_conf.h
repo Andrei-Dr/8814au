@@ -87,6 +87,9 @@
 #ifdef CONFIG_RTW_MESH
 	#error "CONFIG_RTW_MESH is not supported: the mesh code (core/mesh) does not compile against current kernels and has never been run\n"
 #endif
+#ifdef CONFIG_LPS_CHK_BY_TP
+	#error "CONFIG_LPS_CHK_BY_TP is not supported: the thresholds it reads (LPS_TX_TP_TH, LPS_RX_TP_TH, LPS_BI_TP_TH, LPS_TP_CHK_CNT, LPS_CHK_PKTS_TX, LPS_CHK_PKTS_RX) are defined nowhere in this tree\n"
+#endif
 
 /* Older Android kernel doesn't has CONFIG_ANDROID defined,
  * add this to force CONFIG_ANDROID defined */
