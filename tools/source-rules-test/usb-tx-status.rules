@@ -24,8 +24,9 @@ order cls = rtw_usb_tx_status_class\(purb->status\); => if \(cls == RTW_USB_TX_S
 # Since a failed transfer no longer stops the adapter, its completion can run
 # once per transfer for as long as the stack keeps sending. Its log line is
 # rate-limited like the receive side's (usb_rx_urb_log()); the counters carry
-# every failure.
+# every failure. The log level is tested first: a line that would not print
+# takes nothing from the limit, which the kernel shares with its other users.
 rule the log line of a failed bulk-out transfer is rate-limited: a bus that fails every transfer does not print a line per transfer
 in os_dep/linux/usb_ops_linux.c usb_write_port_complete
 count 1 ^RTW_INFO\("###=> urb_write_port_complete status
-guard if \(net_ratelimit\(\)\) => RTW_INFO\("###=> urb_write_port_complete status.*\);
+guard if \(_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit\(\)\) => RTW_INFO\("###=> urb_write_port_complete status.*\);

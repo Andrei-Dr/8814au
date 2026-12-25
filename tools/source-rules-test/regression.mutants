@@ -5777,7 +5777,11 @@ perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_relea
 
 mutant regression 3340 (usb-tx-status.rules): every failed transfer prints its line again
 file os_dep/linux/usb_ops_linux.c
-perl s/\t\tif \(net_ratelimit\(\)\)\n\t(\t\tRTW_INFO\("###=> urb_write_port_complete status)/$1/
+perl s/\t\tif \(_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit\(\)\)\n\t(\t\tRTW_INFO\("###=> urb_write_port_complete status)/$1/
+
+mutant regression 3342 (usb-tx-status.rules): a line the log level drops still takes from the shared limit
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tif \(_DRV_INFO_ <= rtw_drv_log_level && net_ratelimit\(\)\)\n/\t\tif (net_ratelimit())\n/
 
 mutant regression 3341 (fw-download.rules): a download that leaves before its upload keeps the time of an earlier one
 file hal/rtl8814a/rtl8814a_hal_init.c
