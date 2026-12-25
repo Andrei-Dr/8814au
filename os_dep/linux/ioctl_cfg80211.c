@@ -11999,7 +11999,12 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #endif /* CONFIG_TDLS_DRIVER_SETUP */
 #endif /* CONFIG_TDLS */
 
-	if (regsty->power_mgnt != PS_MODE_ACTIVE)
+	/*
+	 * cfg80211 starts an interface's power save state from this flag (and a
+	 * kernel with CONFIG_CFG80211_DEFAULT_PS sets it before this runs): on by
+	 * default only where the build can sleep and was loaded to
+	 */
+	if (rtw_cfg80211_has_lps() && regsty->power_mgnt != PS_MODE_ACTIVE)
 		wiphy->flags |= WIPHY_FLAG_PS_ON_BY_DEFAULT;
 	else
 		wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;

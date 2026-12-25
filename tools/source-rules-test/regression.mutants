@@ -6420,3 +6420,11 @@ perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn
 mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
 file core/rtw_cmd.c
 perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
+
+mutant regression 3481 (power-save.rules): a build without LPS advertises power save on by default again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(rtw_cfg80211_has_lps\(\) && regsty->power_mgnt != PS_MODE_ACTIVE\)\n/\tif (regsty->power_mgnt != PS_MODE_ACTIVE)\n/
+
+mutant regression 3482 (power-save.rules): the flag a kernel with power save on by default set is no longer cleared
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\telse\n\t\twiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;\n//
