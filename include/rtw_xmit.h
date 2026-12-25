@@ -677,6 +677,12 @@ enum {
 	RTW_SCTX_DONE_CMD_ERROR,
 	RTW_SCTX_DONE_CMD_DROP,
 	RTX_SCTX_CSTR_WAIT_RPT2,
+	/*
+	 * A bus write that was submitted completed with an error: something of
+	 * it may have gone out. RTW_SCTX_DONE_WRITE_PORT_ERR is the write the
+	 * submit refused: nothing of it went out.
+	 */
+	RTW_SCTX_DONE_WRITE_COMPLETE_ERR,
 };
 
 

@@ -564,7 +564,7 @@ static void usb_write_port_complete(struct urb *purb, struct pt_regs *regs)
 check_completion:
 	_enter_critical(&pxmitpriv->lock_sctx, &irqL);
 	rtw_sctx_done_err(&pxmitbuf->sctx,
-		purb->status ? RTW_SCTX_DONE_WRITE_PORT_ERR : RTW_SCTX_DONE_SUCCESS);
+		purb->status ? RTW_SCTX_DONE_WRITE_COMPLETE_ERR : RTW_SCTX_DONE_SUCCESS);
 	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
 
 	data = pxmitbuf->buf_tag == XMITBUF_DATA;

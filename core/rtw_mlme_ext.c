@@ -8742,12 +8742,16 @@ s32 dump_mgntframe_and_wait(_adapter *padapter, struct xmit_frame *pmgntframe, i
 /*
  * Send a management frame once and wait, at most @timeout_ms, for what became
  * of its write to the bus, the USB completion: RTW_MGNT_TX_SENT once the write
- * completed, RTW_MGNT_TX_NOT_SENT when the frame was refused before it reached
- * the bus or its write failed (nothing of it went out), RTW_MGNT_TX_UNKNOWN
- * when no completion came within the bound (it may still go out). The outcome
- * is read under the lock the completion takes. Only the context this wait set
- * is cleared from the buffer: a buffer whose write completed, or that a refusal
- * freed, is back in the pool and may carry another wait's.
+ * completed, RTW_MGNT_TX_NOT_SENT when the frame was refused before the write
+ * or the submit refused the write (nothing of it went out: only such a frame
+ * may be tried again), RTW_MGNT_TX_WRITE_ERR when the write completed with an
+ * error (something of it may have gone out), RTW_MGNT_TX_UNKNOWN when no
+ * completion came within the bound (it may still go out) and for every other
+ * status, a context that ended with no completion included: what is not known
+ * to have stayed here is never "not sent". The status is read under the lock
+ * the completion takes. Only the context this wait set is cleared from the
+ * buffer: a buffer whose write completed, or that a refusal freed, is back in
+ * the pool and may carry another wait's.
  */
 u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms)
 {
@@ -8756,7 +8760,7 @@ u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntfra
 	struct submit_ctx sctx;
 	_irqL irqL;
 	bool sent;
-	u8 outcome;
+	int status;
 
 	if (RTW_CANNOT_RUN(padapter)) {
 		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
@@ -8772,14 +8776,27 @@ u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntfra
 		rtw_sctx_wait(&sctx, __func__);
 
 	_enter_critical(&pxmitpriv->lock_sctx, &irqL);
-	if (pxmitbuf->sctx == &sctx) {
+	if (pxmitbuf->sctx == &sctx)
 		pxmitbuf->sctx = NULL;
-		outcome = sent ? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;
-	} else
-		outcome = sent && sctx.status == RTW_SCTX_DONE_SUCCESS ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;
+	status = sctx.status;
 	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
 
-	return outcome;
+	/* refused before the write: the frame and its buffer were freed */
+	if (!sent)
+		return RTW_MGNT_TX_NOT_SENT;
+
+	switch (status) {
+	case RTW_SCTX_DONE_SUCCESS:
+		return RTW_MGNT_TX_SENT;
+	case RTW_SCTX_DONE_TX_DENY:
+	case RTW_SCTX_DONE_WRITE_PORT_ERR:
+		/* usb_write_port(): never submitted, or the submit refused it */
+		return RTW_MGNT_TX_NOT_SENT;
+	case RTW_SCTX_DONE_WRITE_COMPLETE_ERR:
+		return RTW_MGNT_TX_WRITE_ERR;
+	default:
+		return RTW_MGNT_TX_UNKNOWN;
+	}
 }
 
 s32 dump_mgntframe_and_wait_ack_timeout(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms)

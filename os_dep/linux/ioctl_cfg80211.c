@@ -9519,12 +9519,14 @@ issue_mgmt_frame:
 		 * of the frame's write to the bus (rtw_mlme_ext.h). A completed
 		 * write is followed by the same 50 ms as before, so a caller that
 		 * goes on once it has the status (to the next frame of an exchange,
-		 * off the channel) does so no sooner than it did. Only a frame that
-		 * was not sent is tried again by the caller's loop; one with no
-		 * completion may still go out and never is.
+		 * off the channel) does so no sooner than it did; so is a write
+		 * that completed with an error. Only a frame that never reached
+		 * the bus is tried again by the caller's loop: one whose write
+		 * completed with an error, or with no completion, may have gone
+		 * out or still go out, and is sent once, as asked.
 		 */
 		w = dump_mgntframe_and_wait_write(padapter, pmgntframe, 500);
-		if (w == RTW_MGNT_TX_SENT)
+		if (w == RTW_MGNT_TX_SENT || w == RTW_MGNT_TX_WRITE_ERR)
 			rtw_msleep_os(50);
 		ack = w == RTW_MGNT_TX_SENT;
 		ret = w == RTW_MGNT_TX_NOT_SENT ? _FAIL : _SUCCESS;
@@ -9938,9 +9940,10 @@ dump:
 
 	/*
 	 * every try ran or never will (rtw_cmd_wait()): this is the verdict; a
-	 * write with no completion (it may still go out) is not acknowledged
+	 * write with no completion (it may still go out) or that completed with
+	 * an error is not acknowledged
 	 */
-	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL);
+	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL);
 
 	if (tx_ret != _SUCCESS || dump_cnt > 1) {
 		RTW_INFO(FUNC_ADPT_FMT" %s (%d/%d) in %d ms\n", FUNC_ADPT_ARG(padapter),

@@ -273,7 +273,7 @@ audit() {
 	echo "$mt" | awk '
 		/^\twhile \(1\) \{$/ && !w { w = NR }
 		/^cancel_ps_deny:$/ && !c { c = NR }
-		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL);") v = NR }
+		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL);") v = NR }
 		END { exit !(n == 1 && w && c && v > w && v < c) }' || {
 		echo "ioctl_cfg80211.c: cfg80211_rtw_mgmt_tx() must report the TX status once, after its tries, with their result (tx_ret == _SUCCESS, and not a write with no completion)"
 		bad=1
@@ -408,8 +408,8 @@ selftest() {
 	# 9
 	g=os_dep/linux/ioctl_cfg80211.c
 	neg "the TX status is reported before the frame is issued" $g 's/(\n)(\tframe_styp = le16_to_cpu\(\(\(struct rtw_ieee80211_hdr_3addr \*\)buf\)->frame_ctl\) & IEEE80211_FCTL_STYPE;\n)/$1\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, true, GFP_KERNEL);\n$2/'
-	neg "the TX status reports success whatever the tries did" $g 's/(\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, )tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN(, GFP_KERNEL\);)/${1}_TRUE$2/'
-	neg "a sent frame gets no TX status" $g 's/\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL\);\n//'
+	neg "the TX status reports success whatever the tries did" $g 's/(\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, )tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT(, GFP_KERNEL\);)/${1}_TRUE$2/'
+	neg "a sent frame gets no TX status" $g 's/\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL\);\n//'
 	neg "a frame that is not sent returns as if it went out" $g 's/(\t\t\/\* not a frame this path sends: refused, not reported as sent \*\/\n)\t\tret = -EINVAL;\n/$1/'
 	neg "a held confirm loses its cookie" $g 's/(retval = rtw_sae_preprocess\(padapter, buf, len, _TRUE, )\*cookie\)/${1}0)/'
 	neg "a TX status is reported past the verdict" core/rtw_mlme.c 's/\z/\nstatic void rtw_says_sent(struct wireless_dev *wdev, const u8 *buf, size_t len)\n{\n\trtw_cfg80211_mgmt_tx_status(wdev, 0, buf, len, true, GFP_KERNEL);\n}\n/'
