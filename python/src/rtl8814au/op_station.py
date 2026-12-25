@@ -67,6 +67,9 @@ def _bss_param(b):
 
 
 def _station(m, a):
+    """One peer of the dump. rx_bytes and rx_bitrate are of the peer's frames as received, not as accepted: the
+    driver counts the bytes as the data frames arrive (before reordering) and takes the rate from a frame's receive
+    status before it checks the frame."""
     s = a.get('NL80211_ATTR_STA_INFO') or {}
     raw = s.get(STA + 'STA_FLAGS')
     return {'mac': a.get('NL80211_ATTR_MAC'),
