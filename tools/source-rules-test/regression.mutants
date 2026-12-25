@@ -6553,7 +6553,7 @@ mutant regression 3422 (scan-dwell.rules): the survey's state takes a measuremen
 file core/rtw_mlme_ext.c
 perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->duration : parm->meas_duration;/
 
-mutant regression 3522 (scan-dwell.rules): the scan's timeout is worked out from the duration a peer's measurement request names: about 46 minutes of watchdog for the longest
+mutant regression 3423 (scan-dwell.rules): the scan's timeout is worked out from the duration a peer's measurement request names: about 46 minutes of watchdog for the longest
 file core/rtw_cmd.c
 perl s/rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\)/rtw_scan_timeout_decision(padapter, !pparm ? 0 : pparm->duration ? pparm->duration : pparm->meas_duration)/
 
