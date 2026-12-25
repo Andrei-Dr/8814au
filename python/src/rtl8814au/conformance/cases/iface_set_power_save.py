@@ -13,7 +13,8 @@ OP = 'iface.set_power_save'
 
 
 def _state(ctx, ifname):
-    return ctx.result('iface.info', {'ifname': ifname}).get('power_save')
+    """The request cfg80211 keeps, which is what the op sets and reads back (power_save is the driver's answer)."""
+    return ctx.result('iface.info', {'ifname': ifname}).get('power_save_requested')
 
 
 def case_turned_over_reads_back_and_is_put_back(ctx):
@@ -41,7 +42,9 @@ def case_the_monitor_vif_is_refused(ctx):
     env = ctx.error(OP, {'ifname': vif, 'enabled': True}, 'invalid_argument')
     ctx.expect(ifname in (env['error'].get('hint') or ''), 'the hint %r names no %s'
                % (env['error'].get('hint'), ifname))
-    ctx.expect(_state(ctx, vif) is None, 'iface.info gives the vif %s a power save state' % vif)
+    ctx.expect(_state(ctx, vif) is None, 'iface.info gives the vif %s a power save request' % vif)
+    ctx.expect(ctx.result('iface.info', {'ifname': vif}).get('power_save') is None,
+               'iface.info gives the vif %s a power save state' % vif)
 
 
 def case_the_adapters_interface_in_monitor_mode_is_refused(ctx):

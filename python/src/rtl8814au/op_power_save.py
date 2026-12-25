@@ -10,6 +10,9 @@ records the request in every build and answers 0, and refuses only the monitor
 vif, which has no power save of its own. So the state read back is the last
 request cfg80211 accepted, not what the radio does: a build without LPS (the
 default: CONFIG_POWER_SAVING = n) takes "on", reads back on, and never sleeps.
+What the radio can do with the request is the driver's own answer, its ethtool -S
+row power_save, which iface.info reports as power_save beside the request
+(power_save_requested).
 A build with LPS enters low power only as a station associated with an AP:
 PS_RDY_CHECK (core/rtw_pwrctrl.c) refuses an AP, mesh, ad hoc or monitor
 interface and a power save turned off, and the LPS entry checks WIFI_ASOC_STATE.
@@ -26,11 +29,30 @@ from .transport import TransportError
 
 PREFIX = 'NL80211_PS_'
 FIX = 'iface.set_type'
+# the driver's ethtool -S row that says whether power save can run on the interface (include/rtw_ps_state.h)
+ROW = 'power_save'
+
+
+def power_save_state(ctx, i):
+    """Whether power save can run on interface I, from the driver: its ethtool -S row power_save (1 when the build
+    has LPS, the module was loaded with power save, power save is asked for and the interface is a station). True,
+    False, or None when the module has no such row (a build from before the row) or the interface answers no
+    ethtool -S: never the kernel's echo of the request in its place. Any other error is the call's."""
+    try:
+        names, values = ctx.transport.ethtool_stats(i['ifname'])
+    except TransportError as e:
+        if e.errno == errno.EOPNOTSUPP:
+            return None
+        raise
+    if ROW not in names:
+        return None
+    return bool(values[names.index(ROW)])
 
 
 def power_save(ctx, i):
-    """The power save state cfg80211 keeps for interface I (GET_POWER_SAVE): True, False, or None when the kernel
-    has none (EOPNOTSUPP: the wiphy has no set_power_mgmt). Any other error is the call's."""
+    """The power save state cfg80211 keeps for interface I (GET_POWER_SAVE), which is the last request it accepted
+    and not what the radio does (power_save_state says that): True, False, or None when the kernel has none
+    (EOPNOTSUPP: the wiphy has no set_power_mgmt). Any other error is the call's."""
     try:
         msgs = ctx.transport.nl80211('NL80211_CMD_GET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': i['ifindex']})
     except TransportError as e:

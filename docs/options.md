@@ -133,7 +133,11 @@ accepted by every build. What it does depends on the build:
 - **A build with `CONFIG_POWER_SAVING = y`** (compile-only, see the table below) enters its low power state only
   while the interface is a station linked to an AP, the module was loaded with `rtw_power_mgnt` other than 0, and
   power save was not turned off; `get power_save` answers `on` outside those conditions too, for the same reason.
-- The SDK's `iface.info` `power_save` and the result of `iface.set_power_save` are that same read.
+- **Where the true state is read.** The driver answers it itself, in `ethtool -S <if>`: the row `power_save` is 1
+  when power save can run on the interface (the build has it, the module was loaded with `rtw_power_mgnt` other
+  than 0, it is asked for, and the interface is a station), and 0 otherwise; in the default build it is always 0.
+  The SDK's `iface.info` reports that row as `power_save` and the kernel's read as `power_save_requested`; from a
+  module built before the row, `power_save` is null (unknown). The result of `iface.set_power_save` is the request.
 
 ## Build options
 
