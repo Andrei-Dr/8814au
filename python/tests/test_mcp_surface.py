@@ -163,12 +163,27 @@ def test_the_core_head_is_the_same_whatever_the_servers_timeout():
     assert '1234 ms' in init['instructions']
 
 
+def names_value(v, text):
+    """The match of the value V in TEXT (bytes), or None: a value, not digits inside another number (catalog 2.1
+    is not the 2.1 of 802.11), and not a band's name: a frequency in GHz (2.4 GHz) or iw's per-band keyword
+    (legacy-2.4, ht-mcs-2.4, sgi-2.4), which a catalog version of the same digits must not be told from."""
+    return re.search(rb'(?<![0-9.])(?<!legacy-)(?<!mcs-)(?<!gi-)' + re.escape(v.encode()) + rb'(?![0-9])(?! ?GHz)',
+                     text)
+
+
+def test_a_value_is_told_from_a_band_name():
+    for text in (b'catalog 2.4', b'"version": "2.4"', b'built from API 2.4.', b'(2.4)'):
+        assert names_value('2.4', text) is not None, text
+    for text in (b'Needed for 40 MHz on 2.4 GHz', b'the 2.4GHz band', b'iw dev IF set bitrates legacy-2.4 6 12',
+                 b'ht-mcs-2.4 0 1', b'sgi-2.4', b'lgi-2.4', b'802.11', b'12.4', b'2.45'):
+        assert names_value('2.4', text) is None, text
+
+
 def test_no_tool_text_names_a_value_of_this_build_or_host():
     for profile in mcp.PROFILES:
         h = head(server(profile=profile)[0])
         for v in (__version__, M.rtw_api, M.catalog['info']['version'], 'Default 30000'):
-            # a value, not digits inside another number: catalog 2.1 is not the 2.1 of 802.11
-            assert re.search(rb'(?<![0-9.])' + re.escape(v.encode()) + rb'(?![0-9])', h) is None, (profile, v)
+            assert names_value(v, h) is None, (profile, v)
         # the tools come from the catalog alone: a host with other interfaces and capabilities gets the same head
         assert head(server(fake.world(caps=()), profile=profile)[0]) == h
 
