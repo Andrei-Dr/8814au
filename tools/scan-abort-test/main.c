@@ -15,8 +15,10 @@
  * to what an abort meets: a step counts its channel, asks scan_abort_hdl()
  * first as the channel pick does, and arms the survey timer for the dwell; the
  * end clears _FW_UNDER_SURVEY and answers the request with what the abort
- * handler left (scan_aborted). Steps and the end run on the command thread: a
- * caller that is the command thread itself sees none of them while it waits.
+ * handler left (scan_aborted). Steps and the end run on the command thread:
+ * while that thread is busy in another command a waiter sees none of them, and
+ * a caller that is the command thread itself (current is the thread the
+ * primary adapter holds) could wait for none of them.
  */
 #include <stdio.h>
 
@@ -28,7 +30,8 @@
 
 static _adapter adapter;
 static u32 now;
-static bool on_cmd_thread;	/* the caller is the command thread: nothing is taken off the queue meanwhile */
+static bool queue_held;	/* the command thread is busy in another command: nothing is taken off the queue meanwhile */
+static bool caller_is_cmd_thread;	/* the caller is the command thread itself: nothing is taken off the queue either */
 static struct cmd_obj *queue[QMAX];
 static int qlen;
 static int starts, visits, indications, answers, answered_alive, last_aborted;
@@ -51,6 +54,8 @@ void sim_set_timer_pending(_timer *t, u32 ms)
 	if (t->armed)
 		t->at = now + ms;
 }
+
+void *sim_current(void) { return caller_is_cmd_thread ? adapter.cmdThread : NULL; }
 
 systime rtw_get_current_time(void) { return now; }
 u32 rtw_get_passing_time_ms(systime start) { return now - start; }
@@ -176,7 +181,7 @@ static void tick(void)
 		adapter.mlmepriv.scan_to_timer.armed = false;
 		model_scan_timeout(&adapter);
 	}
-	if (!on_cmd_thread)
+	if (!queue_held && !caller_is_cmd_thread)
 		drain();
 }
 
@@ -201,7 +206,9 @@ static void reset(const char *name)
 	drop_queue();
 	memset(&adapter, 0, sizeof(adapter));
 	now = 1000;
-	on_cmd_thread = false;
+	adapter.cmdThread = &adapter;
+	queue_held = false;
+	caller_is_cmd_thread = false;
 	starts = visits = indications = answers = answered_alive = last_aborted = 0;
 	request_pending = false;
 	mid_step = NULL;
@@ -215,7 +222,7 @@ static void start_survey(u16 dwell)
 	request_pending = true;
 	if (rtw_sitesurvey_cmd(&adapter, &parm) != _SUCCESS)
 		abort();
-	if (!on_cmd_thread)
+	if (!queue_held && !caller_is_cmd_thread)
 		drain();
 }
 
@@ -226,7 +233,7 @@ static void abort_no_wait_hook(_adapter *a) { rtw_scan_abort_no_wait(a); }
 int main(void)
 {
 	struct mlme_ext_priv *e = &adapter.mlmeextpriv;
-	u32 pass;
+	u32 pass, t0;
 
 	reset("abort in a 100 ms dwell");
 	start_survey(0);
@@ -246,14 +253,14 @@ int main(void)
 	advance(2);
 	CHECK("ended, answered once, complete", !under_survey() && answers == 1 && indications == 1 && !last_aborted);
 
-	reset("abort by the command thread in a 100 ms dwell");
+	reset("abort under a busy command thread in a 100 ms dwell");
 	start_survey(0);
 	advance(30);
-	on_cmd_thread = true;
+	queue_held = true;
 	pass = rtw_scan_abort_timeout(&adapter, 200);
 	CHECK("the wait runs out", pass >= 200 && under_survey());
 	CHECK("not answered before the survey ends", answers == 0 && indications == 0);
-	on_cmd_thread = false;
+	queue_held = false;
 	drain();
 	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
 	CHECK("answered once, aborted, as a wait that ran out always was", answers == 1 && indications == 1 && last_aborted);
@@ -286,16 +293,16 @@ int main(void)
 	CHECK("answered once, aborted", answers == 1 && last_aborted && answered_alive == 0);
 	CHECK("no channel after the abort", visits == 1);
 
-	reset("abort by the command thread in a 5000 ms dwell");
+	reset("abort under a busy command thread in a 5000 ms dwell");
 	start_survey(5000);
 	advance(1000);
-	on_cmd_thread = true;
+	queue_held = true;
 	pass = rtw_scan_abort_timeout(&adapter, 200);
 	CHECK("the wait runs out: the survey cannot move meanwhile", pass >= 200 && under_survey());
 	CHECK("not answered before the survey ends", answers == 0 && indications == 0);
 	CHECK("the flag stays up for the survey to see", e->scan_abort);
 	CHECK("one step waits on the queue, none added", qlen == 1);
-	on_cmd_thread = false;
+	queue_held = false;
 	drain();
 	CHECK("the survey ends with the next command", !under_survey() && e->scan_state == SCAN_DISABLE);
 	CHECK("answered once, aborted", answers == 1 && last_aborted && answered_alive == 0);
@@ -306,12 +313,12 @@ int main(void)
 	reset("a wait that aborts nothing leaves an abort alone");
 	start_survey(5000);
 	advance(1000);
-	on_cmd_thread = true;
+	queue_held = true;
 	rtw_scan_abort_no_wait(&adapter);
 	e->sitesurvey_res.scan_timeout_ms = 60;
 	rtw_scan_wait_completed(&adapter);
 	CHECK("the flag is still up", e->scan_abort);
-	on_cmd_thread = false;
+	queue_held = false;
 	drain();
 	advance(2);
 	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
@@ -341,10 +348,10 @@ int main(void)
 	reset("a long wait does not cut the survey after the one it aborted");
 	start_survey(5000);
 	advance(1000);
-	on_cmd_thread = true;
+	queue_held = true;
 	rtw_scan_abort_no_wait(&adapter);
 	advance(1);
-	on_cmd_thread = false;
+	queue_held = false;
 	drain();
 	CHECK("the first survey has ended", !under_survey() && answers == 1);
 	start_survey(5000);
@@ -354,17 +361,89 @@ int main(void)
 	reset("abort after the timer has queued the step");
 	start_survey(5000);
 	advance(4999);
-	on_cmd_thread = true;
+	queue_held = true;
 	advance(1);
 	CHECK("the step is on the queue", qlen == 1 && !e->survey_timer.armed);
 	rtw_scan_abort_no_wait(&adapter);
 	advance(5);
 	CHECK("no step is added", qlen == 1);
-	on_cmd_thread = false;
+	queue_held = false;
 	drain();
 	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
 	advance(20000);
 	CHECK("no second survey", starts == 1 && visits == 1 && answers == 1);
+
+	reset("abort on the command thread in a 100 ms dwell");
+	start_survey(0);
+	advance(30);
+	caller_is_cmd_thread = true;
+	t0 = now;
+	pass = rtw_scan_abort_timeout(&adapter, 200);
+	CHECK("it does not sleep", pass == 0 && now == t0);
+	CHECK("the survey is under way and the flag up", under_survey() && e->scan_abort);
+	CHECK("the pending timer is brought forward", e->survey_timer.armed && e->survey_timer.at == now);
+	CHECK("not answered before the survey ends", answers == 0 && indications == 0);
+	caller_is_cmd_thread = false;
+	advance(1);
+	CHECK("the survey ends with the next command", !under_survey() && e->scan_state == SCAN_DISABLE);
+	CHECK("answered once, aborted, as a wait that ran out always was", answers == 1 && indications == 1 && last_aborted);
+	CHECK("no channel after the abort", visits == 1);
+	start_survey(0);
+	advance(SURVEY_TO * N_CH + 50);
+	CHECK("the next survey is answered complete", answers == 2 && !last_aborted && visits == 1 + N_CH);
+
+	reset("abort on the command thread in a 5000 ms dwell");
+	start_survey(5000);
+	advance(1000);
+	caller_is_cmd_thread = true;
+	t0 = now;
+	pass = rtw_scan_abort_timeout(&adapter, 200);
+	CHECK("it does not sleep", pass == 0 && now == t0);
+	CHECK("the survey is under way and the flag up", under_survey() && e->scan_abort);
+	CHECK("the pending timer is brought forward, no step added", e->survey_timer.armed && e->survey_timer.at == now && qlen == 0);
+	CHECK("not answered before the survey ends", answers == 0 && indications == 0);
+	caller_is_cmd_thread = false;
+	advance(1);
+	CHECK("the survey ends with the next command", !under_survey() && e->scan_state == SCAN_DISABLE);
+	CHECK("answered once, aborted", answers == 1 && indications == 1 && last_aborted && answered_alive == 0);
+	advance(20000);
+	CHECK("nothing runs on after it", visits == 1 && starts == 1 && answers == 1);
+
+	reset("abort on the command thread of a survey asked for and not begun");
+	caller_is_cmd_thread = true;
+	start_survey(0);
+	t0 = now;
+	pass = rtw_scan_abort_timeout(&adapter, 200);
+	CHECK("it does not sleep", pass == 0 && now == t0);
+	CHECK("the flag is up for the survey's first step", under_survey() && e->scan_abort && qlen == 1);
+	caller_is_cmd_thread = false;
+	advance(1);
+	CHECK("the survey ends at its first step", !under_survey() && e->scan_state == SCAN_DISABLE && visits == 0);
+	CHECK("answered once, aborted", answers == 1 && indications == 1 && last_aborted);
+
+	reset("a wait for the survey's end on the command thread");
+	start_survey(0);
+	advance(30);
+	caller_is_cmd_thread = true;
+	t0 = now;
+	rtw_scan_wait_completed(&adapter);
+	CHECK("it does not sleep", now == t0);
+	CHECK("it aborts nothing", under_survey() && !e->scan_abort && !e->scan_aborted);
+	CHECK("the survey's timer is left alone", e->survey_timer.armed && e->survey_timer.at > now);
+	caller_is_cmd_thread = false;
+	advance(SURVEY_TO * N_CH + 50);
+	CHECK("the survey visits every channel and is answered complete", visits == N_CH && answers == 1 && !last_aborted && !under_survey());
+
+	reset("abort on the command thread of a device that cannot run");
+	start_survey(5000);
+	advance(1000);
+	adapter.cannot_run = true;
+	caller_is_cmd_thread = true;
+	t0 = now;
+	pass = rtw_scan_abort_timeout(&adapter, 200);
+	CHECK("it does not sleep", pass == 0 && now == t0);
+	CHECK("answered at once, aborted: nothing else would", answers == 1 && last_aborted);
+	CHECK("the flag is down", !e->scan_abort);
 
 	reset("abort on a device that cannot run");
 	start_survey(5000);
@@ -391,7 +470,7 @@ int main(void)
 	reset("an abort whose survey was ended without its state machine");
 	start_survey(5000);
 	advance(1000);
-	on_cmd_thread = true;
+	queue_held = true;
 	rtw_scan_abort_timeout(&adapter, 200);
 	/* as a suspend does: the state cleared, the request answered, timers and queue stopped */
 	_clr_fwstate_(&adapter.mlmepriv, _FW_UNDER_SURVEY);
@@ -400,7 +479,7 @@ int main(void)
 	e->survey_timer.armed = false;
 	adapter.mlmepriv.scan_to_timer.armed = false;
 	e->scan_state = SCAN_DISABLE;
-	on_cmd_thread = false;
+	queue_held = false;
 	start_survey(0);
 	advance(SURVEY_TO * N_CH + 50);
 	CHECK("the next survey visits every channel", visits == 1 + N_CH);

@@ -79,8 +79,14 @@ typedef struct _ADAPTER {
 	struct mlme_ext_priv mlmeextpriv;
 	struct cmd_priv cmdpriv;
 	void *pnetdev;
+	void *cmdThread;
 	bool cannot_run;
 } _adapter;
+
+/* one adapter, the primary; the task that runs is the command thread or it is not */
+#define GET_PRIMARY_ADAPTER(a) (a)
+void *sim_current(void);
+#define current sim_current()
 
 #define RTW_CANNOT_RUN(a) ((a)->cannot_run)
 #define check_fwstate(m, s) (((m)->fw_state & (s)) ? _TRUE : _FALSE)
