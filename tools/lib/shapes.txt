@@ -135,3 +135,5 @@ tdls-chsw-test	kill	FAIL test_request:183: a request for a channel the set lacks
 tdls-chsw-test	kill	FAILED case: a request for a pair the set lacks
 bcn-confirm-test	kill	FAIL main.c:60: rtw_bcn_confirm_due(&c, 100) == 0
 bcn-confirm-test	none	FAIL hz-refusal: the header compiles at HZ 24
+scan-dwell-test	kill	main.c:47: dwell(1, &ms) == 0 && ms == 2
+scan-dwell-test	none	scan-dwell-test: 1 of 65544 checks FAILED

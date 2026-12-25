@@ -7,6 +7,8 @@ from .op_power_save import power_save
 from .op_txpower import channel_max
 from .ops import op
 
+EXT_PREFIX = 'NL80211_EXT_FEATURE_'
+
 
 def _width(ctx, value, field):
     """An NL80211_CHAN_WIDTH_* value as MHz (an int) where its word is a plain number, else the word (ChanWidth), or
@@ -86,6 +88,11 @@ def adapter_capabilities(ctx, adapter):
     selectors = dict((sel, name) for name, sel in m.map.get('ciphers', {}).items())
     feats = w.get('NL80211_ATTR_FEATURE_FLAGS') or 0
     features = [n[len('NL80211_FEATURE_'):] for n, v in m.enums['nl80211_feature_flags'] if feats & v]
+    ext_features = []
+    for n in live.ext_features(idx) or []:
+        name = m.name('nl80211_ext_feature_index', n)
+        ext_features.append(name[len(EXT_PREFIX):] if name else m.unknown('nl80211_ext_feature_index', n,
+                                                                           ctx.warnings, 'ext_features'))
     bands = {}
     for key, b in live.channels(idx).items():
         fs = b['freqs']
@@ -100,4 +107,4 @@ def adapter_capabilities(ctx, adapter):
                                                                                'commands')
                                    for c in w.get('NL80211_ATTR_SUPPORTED_COMMANDS', []))),
             'ciphers': [_cipher(selectors, s) for s in w.get('NL80211_ATTR_CIPHER_SUITES', [])],
-            'features': features, 'bands': bands}
+            'features': features, 'ext_features': ext_features, 'bands': bands}

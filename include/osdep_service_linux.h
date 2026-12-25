@@ -42,6 +42,10 @@
 #ifndef RTW_INFORM_BSS_HAS_BOOTTIME
 #define RTW_INFORM_BSS_HAS_BOOTTIME (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
 #endif
+/* struct cfg80211_scan_request carries the dwell per channel (duration, duration_mandatory; 4.10) */
+#ifndef RTW_SCAN_REQUEST_HAS_DURATION
+#define RTW_SCAN_REQUEST_HAS_DURATION (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0))
+#endif
 #ifndef RTW_GET_TX_POWER_HAS_LINK_ID
 #define RTW_GET_TX_POWER_HAS_LINK_ID (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
 #endif

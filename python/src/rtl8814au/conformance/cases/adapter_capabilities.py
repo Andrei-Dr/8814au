@@ -23,6 +23,23 @@ def case_each_adapter_by_wiphy_name(ctx):
                    '%s commands %s' % (phy, r['commands'][:5]))
 
 
+def case_extended_features_are_uapi_names(ctx):
+    """ext_features are nl80211_ext_feature_index names without NL80211_EXT_FEATURE_, or unknown:<N> (a newer
+    kernel's) that a warning names, each once."""
+    phys = bound_phys(ctx)
+    ctx.require(phys, 'no 8814au adapter')
+    for phy in sorted(phys):
+        env = ctx.ok(OP, {'adapter': phy})
+        ext = env['result']['ext_features']
+        ctx.expect(len(ext) == len(set(ext)), '%s ext_features repeat a name: %s' % (phy, ext))
+        for f in ext:
+            if re.fullmatch(r'unknown:[0-9]+', f):
+                ctx.expect(any(f in w for w in env['warnings']), '%s %s with no warning' % (phy, f))
+            else:
+                ctx.expect(re.fullmatch(r'[A-Z0-9_]+', f) and not f.startswith('NL80211_'),
+                           '%s ext_features %r is no uAPI name' % (phy, f))
+
+
 def case_by_interface_name(ctx):
     ifname = ctx.need_iface()
     i = net_iface(ctx, ifname)

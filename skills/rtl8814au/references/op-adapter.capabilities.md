@@ -132,6 +132,7 @@ Its `result`:
     "NL80211_CMD_SET_WIPHY_NETNS",
     "NL80211_CMD_START_AP"
   ],
+  "ext_features": [],
   "features": [
     "SAE",
     "SCAN_FLUSH",

@@ -35,6 +35,12 @@
 #define STATION_INFO_PLINK_STATE	BIT(NL80211_STA_INFO_PLINK_STATE)
 #define STATION_INFO_SIGNAL		BIT(NL80211_STA_INFO_SIGNAL)
 #define STATION_INFO_TX_BITRATE		BIT(NL80211_STA_INFO_TX_BITRATE)
+#define STATION_INFO_RX_BITRATE		BIT(NL80211_STA_INFO_RX_BITRATE)
+/* the 64-bit counts: nl80211 sends the 32-bit attribute beside each while it fits */
+#define STATION_INFO_RX_BYTES		BIT(NL80211_STA_INFO_RX_BYTES64)
+#define STATION_INFO_TX_BYTES		BIT(NL80211_STA_INFO_TX_BYTES64)
+#define STATION_INFO_CONNECTED_TIME	BIT(NL80211_STA_INFO_CONNECTED_TIME)
+#define STATION_INFO_BSS_PARAM		BIT(NL80211_STA_INFO_BSS_PARAM)
 #define STATION_INFO_RX_PACKETS		BIT(NL80211_STA_INFO_RX_PACKETS)
 #define STATION_INFO_TX_PACKETS		BIT(NL80211_STA_INFO_TX_PACKETS)
 #define STATION_INFO_TX_RETRIES		BIT(NL80211_STA_INFO_TX_RETRIES)
@@ -52,6 +58,7 @@
 #include <rtw_sta_flags.h>
 #include <rtw_bss_heard.h>
 #include <rtw_gas_req.h>
+#include <rtw_scan_dwell.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -141,6 +148,8 @@ static const u32 rtw_cipher_suites[] = {
  * cf: /net/wireless/sysfs.c, so register a stub wowlan.
  * Moreover wowlan has to be enabled via a the nl80211_set_wowlan callback.
  * (from user space, e.g. iw phy0 wowlan enable)
+ * It wakes nothing: without CONFIG_WOWLAN the driver has no suspend op and
+ * powers the chip down at suspend (docs/limitations.md).
  */
 static const struct wiphy_wowlan_support wowlan_stub = {
 	.flags = WIPHY_WOWLAN_ANY,
@@ -2974,6 +2983,72 @@ static void rtw_cfg80211_fill_mesh_only_sta_info(struct mesh_plink_ent *plink, s
 }
 #endif /* CONFIG_RTW_MESH */
 
+/* a decoded rate as nl80211 reports it; false for one this kernel has no form for */
+static bool rtw_cfg80211_rate_info(const struct rtw_tx_rate_info *r, struct rate_info *ri)
+{
+	_rtw_memset(ri, 0, sizeof(*ri));
+
+	switch (r->kind) {
+	case RTW_TXR_LEGACY:
+		ri->legacy = r->legacy;
+		break;
+	case RTW_TXR_HT:
+		ri->flags |= RATE_INFO_FLAGS_MCS;
+		ri->mcs = r->mcs;
+		break;
+	case RTW_TXR_VHT:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+		ri->flags |= RATE_INFO_FLAGS_VHT_MCS;
+		ri->mcs = r->mcs;
+		ri->nss = r->nss;
+		break;
+#else
+		return false;
+#endif
+	default:
+		return false;
+	}
+
+	if (r->sgi)
+		ri->flags |= RATE_INFO_FLAGS_SHORT_GI;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	switch (r->bw) {
+	case RTW_TXR_BW_160:
+		ri->bw = RATE_INFO_BW_160;
+		break;
+	case RTW_TXR_BW_80:
+		ri->bw = RATE_INFO_BW_80;
+		break;
+	case RTW_TXR_BW_40:
+		ri->bw = RATE_INFO_BW_40;
+		break;
+	default:
+		ri->bw = RATE_INFO_BW_20;
+		break;
+	}
+#else
+	/* before 4.0 the width is a flag */
+	switch (r->bw) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	case RTW_TXR_BW_160:
+		ri->flags |= RATE_INFO_FLAGS_160_MHZ_WIDTH;
+		break;
+	case RTW_TXR_BW_80:
+		ri->flags |= RATE_INFO_FLAGS_80_MHZ_WIDTH;
+		break;
+#endif
+	case RTW_TXR_BW_40:
+		ri->flags |= RATE_INFO_FLAGS_40_MHZ_WIDTH;
+		break;
+	default:
+		break;
+	}
+#endif
+
+	return true;
+}
+
 /*
  * The rate data frames to this station are sent at now, not the highest one
  * the link allows. Left out while it is not known: a number that never moves
@@ -2983,72 +3058,27 @@ static void rtw_cfg80211_fill_tx_rate(_adapter *padapter, struct sta_info *psta,
 	struct station_info *sinfo)
 {
 	struct rtw_tx_rate_info r;
-	struct rate_info *txrate = &sinfo->txrate;
 
 	if (!rtw_get_current_tx_rate_info(padapter, psta, &r))
 		return;
+	if (rtw_cfg80211_rate_info(&r, &sinfo->txrate))
+		sinfo->filled |= STATION_INFO_TX_BITRATE;
+}
 
-	_rtw_memset(txrate, 0, sizeof(*txrate));
+/*
+ * The rate of the last unicast data frame from this station, at the width
+ * its phy status gave (rtw_rx_rate_pack()). The chip's receive status
+ * names no guard interval: the rate is reported with the long one. Left
+ * out while no such frame came, or the last one had no phy status.
+ */
+static void rtw_cfg80211_fill_rx_rate(struct sta_info *psta, struct station_info *sinfo)
+{
+	struct rtw_tx_rate_info r;
 
-	switch (r.kind) {
-	case RTW_TXR_LEGACY:
-		txrate->legacy = r.legacy;
-		break;
-	case RTW_TXR_HT:
-		txrate->flags |= RATE_INFO_FLAGS_MCS;
-		txrate->mcs = r.mcs;
-		break;
-	case RTW_TXR_VHT:
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
-		txrate->flags |= RATE_INFO_FLAGS_VHT_MCS;
-		txrate->mcs = r.mcs;
-		txrate->nss = r.nss;
-		break;
-#else
+	if (!rtw_rx_rate_decode(READ_ONCE(psta->rx_rate_bw), &r))
 		return;
-#endif
-	default:
-		return;
-	}
-
-	if (r.sgi)
-		txrate->flags |= RATE_INFO_FLAGS_SHORT_GI;
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
-	switch (r.bw) {
-	case RTW_TXR_BW_160:
-		txrate->bw = RATE_INFO_BW_160;
-		break;
-	case RTW_TXR_BW_80:
-		txrate->bw = RATE_INFO_BW_80;
-		break;
-	case RTW_TXR_BW_40:
-		txrate->bw = RATE_INFO_BW_40;
-		break;
-	default:
-		txrate->bw = RATE_INFO_BW_20;
-		break;
-	}
-#else
-	/* before 4.0 the width is a flag */
-	switch (r.bw) {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
-	case RTW_TXR_BW_160:
-		txrate->flags |= RATE_INFO_FLAGS_160_MHZ_WIDTH;
-		break;
-	case RTW_TXR_BW_80:
-		txrate->flags |= RATE_INFO_FLAGS_80_MHZ_WIDTH;
-		break;
-#endif
-	case RTW_TXR_BW_40:
-		txrate->flags |= RATE_INFO_FLAGS_40_MHZ_WIDTH;
-		break;
-	default:
-		break;
-	}
-#endif
-
-	sinfo->filled |= STATION_INFO_TX_BITRATE;
+	if (rtw_cfg80211_rate_info(&r, &sinfo->rxrate))
+		sinfo->filled |= STATION_INFO_RX_BITRATE;
 }
 
 /*
@@ -3109,6 +3139,31 @@ static void rtw_cfg80211_fill_sta_flags(_adapter *padapter, struct sta_info *pst
 }
 
 /*
+ * The AP's beacon parameters, for a station's link, as the link uses them.
+ * Left out while the DTIM period (from the AP's beacons) or the beacon
+ * interval is not known: nl80211 would report it as 0.
+ */
+static void rtw_cfg80211_fill_bss_param(_adapter *padapter, struct station_info *sinfo)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+	u8 dtim = rtw_get_bcn_dtim_period(padapter);
+	u16 bcn_interval = pmlmeinfo->bcn_interval;
+
+	if (!dtim || !bcn_interval)
+		return;
+	sinfo->bss_param.flags = 0;
+	if (pmlmeinfo->ERP_enable && (pmlmeinfo->ERP_IE & RTW_ERP_INFO_USE_PROTECTION))
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_CTS_PROT;
+	if (pmlmeinfo->preamble_mode == PREAMBLE_SHORT)
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_SHORT_PREAMBLE;
+	if (pmlmeinfo->slotTime == SHORT_SLOT_TIME)
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_SHORT_SLOT_TIME;
+	sinfo->bss_param.dtim_period = dtim;
+	sinfo->bss_param.beacon_interval = bcn_interval;
+	sinfo->filled |= STATION_INFO_BSS_PARAM;
+}
+
+/*
  * What get_station and dump_station report about one peer: both go through
  * here, so a field is never in one answer and missing from the other.
  * psta is NULL for a mesh peer link that has no station entry yet.
@@ -3127,6 +3182,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	if (sta_linked) {
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(padapter->recvpriv.signal_strength);
+		rtw_cfg80211_fill_bss_param(padapter, sinfo);
 	}
 
 	if (!psta)
@@ -3139,6 +3195,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	}
 	rtw_cfg80211_fill_sta_flags(padapter, psta, sta_linked, sinfo);
 	rtw_cfg80211_fill_tx_rate(padapter, psta, sinfo);
+	rtw_cfg80211_fill_rx_rate(psta, sinfo);
 	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
@@ -3151,6 +3208,23 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	sinfo->rx_packets = sta_rx_delivered_pkts(psta);
 	sinfo->filled |= STATION_INFO_TX_PACKETS;
 	sinfo->tx_packets = psta->sta_stats.tx_pkts;
+	/*
+	 * Bytes received: the data frames as they arrived, 802.11 header
+	 * included, before the reorder window, the replay check and the
+	 * 802.1X gate (a duplicate the reorder window drops counts twice).
+	 * Bytes sent: the frames written to the USB endpoint, whether the peer
+	 * acknowledged them or not.
+	 */
+	sinfo->rx_bytes = sta_stats_read(&psta->sta_stats.rx_bytes);
+	sinfo->filled |= STATION_INFO_RX_BYTES;
+	sinfo->tx_bytes = sta_stats_read(&psta->sta_stats.tx_bytes);
+	sinfo->filled |= STATION_INFO_TX_BYTES;
+	/*
+	 * Since the entry's statistics started: the entry's making, and for a
+	 * client of an AP its association too, as the counts above.
+	 */
+	sinfo->connected_time = (u32)rtw_division64(get_jiffies_64() - sta_stats_read(&psta->sta_stats.connected_at), HZ);
+	sinfo->filled |= STATION_INFO_CONNECTED_TIME;
 
 	/*
 	 * Frames the firmware retransmitted and gave up on, asked from it
@@ -4052,6 +4126,7 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 	_irqL	irqL;
 	u8 survey_times = 3;
 	u8 survey_times_for_one_ch = 6;
+	u16 dwell_ms = 0;
 	struct cfg80211_ssid *ssids = request->ssids;
 	int social_channel = 0, j = 0;
 	bool need_indicate_scan_done = _FALSE;
@@ -4065,6 +4140,16 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 #ifdef CONFIG_P2P
 	struct wifidirect_info *pwdinfo;
 #endif /* CONFIG_P2P */
+
+#if RTW_SCAN_REQUEST_HAS_DURATION
+	/*
+	 * The dwell per channel the request names (TUs; 0: none), in the
+	 * survey's ms. One the survey cannot hold is refused before anything
+	 * is done; duration_mandatory needs nothing more, the dwell is kept.
+	 */
+	if (rtw_scan_dwell_ms(request->duration, &dwell_ms) < 0)
+		return -EINVAL;
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
 	wdev = request->wdev;
@@ -4354,6 +4439,7 @@ bypass_p2p_chk:
 #endif /* CONFIG_P2P */
 
 	rtw_init_sitesurvey_parm(padapter, &parm);
+	parm.duration = dwell_ms;
 
 	/* parsing request ssids, n_ssids */
 	for (i = 0; i < request->n_ssids && ssids && i < RTW_SSID_SCAN_AMOUNT; i++) {
@@ -4379,11 +4465,18 @@ bypass_p2p_chk:
 	}
 	parm.ch_num = i;
 
-	if (request->n_channels == 1) {
+	/*
+	 * A request that names no dwell surveys few channels more than once
+	 * (vendor code that says not why; likely for the peers that answer a
+	 * probe late or are on the channel only part of the time, P2P's social
+	 * channels among them); one that names a dwell asked for that time per
+	 * channel, and gets one pass.
+	 */
+	if (!parm.duration && request->n_channels == 1) {
 		for (i = 1; i < survey_times_for_one_ch; i++)
 			_rtw_memcpy(&parm.ch[i], &parm.ch[0], sizeof(struct rtw_ieee80211_channel));
 		parm.ch_num = survey_times_for_one_ch;
-	} else if (request->n_channels <= 4) {
+	} else if (!parm.duration && request->n_channels <= 4) {
 		for (j = request->n_channels - 1; j >= 0; j--)
 			for (i = 0; i < survey_times; i++)
 				_rtw_memcpy(&parm.ch[j * survey_times + i], &parm.ch[j], sizeof(struct rtw_ieee80211_channel));
@@ -5768,6 +5861,16 @@ inline bool rtw_cfg80211_pwr_mgmt(_adapter *adapter)
 	return rtw_wdev_priv->power_mgmt;
 }
 
+/* whether the build has power save to apply: LPS, the only one a station's power save state drives */
+static bool rtw_cfg80211_has_lps(void)
+{
+#ifdef CONFIG_LPS
+	return true;
+#else
+	return false;
+#endif
+}
+
 static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 				       struct net_device *ndev,
 				       bool enabled, int timeout)
@@ -5777,6 +5880,14 @@ static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 
 	/* power save is a station's, toward its AP: the vif has none, and must not set the interface's */
 	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -EOPNOTSUPP;
+
+	/*
+	 * cfg80211 keeps what the driver takes and answers GET_POWER_SAVE from
+	 * it: without LPS nothing puts the radio to sleep, so "on" is refused
+	 * and the state the kernel reports stays the radio's ("off").
+	 */
+	if (enabled && !rtw_cfg80211_has_lps())
 		return -EOPNOTSUPP;
 
 	RTW_INFO(FUNC_NDEV_FMT" enabled:%u, timeout:%d\n", FUNC_NDEV_ARG(ndev),
@@ -9275,13 +9386,14 @@ inline u8 rtw_cfg80211_get_is_mgmt_tx(_adapter *adapter)
 	return wdev_priv->is_mgmt_tx;
 }
 
-static int _cfg80211_rtw_mgmt_tx(_adapter *padapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack)
+static int _cfg80211_rtw_mgmt_tx(_adapter *padapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 *outcome)
 {
 	struct xmit_frame	*pmgntframe;
 	struct pkt_attrib	*pattrib;
 	unsigned char	*pframe;
 	int ret = _FAIL;
 	bool ack = _TRUE;
+	u8 w = RTW_MGNT_TX_SENT;
 	struct rtw_ieee80211_hdr *pwlanhdr;
 #if defined(RTW_ROCH_BACK_OP) && defined(CONFIG_P2P) && defined(CONFIG_CONCURRENT_MODE)
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
@@ -9401,28 +9513,50 @@ issue_mgmt_frame:
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	if (wait_ack) {
+#ifndef CONFIG_XMIT_ACK
+		/*
+		 * The chip reports no ACK in this build: the status is what became
+		 * of the frame's write to the bus (rtw_mlme_ext.h). A completed
+		 * write is followed by the same 50 ms as before, so a caller that
+		 * goes on once it has the status (to the next frame of an exchange,
+		 * off the channel) does so no sooner than it did. Only a frame that
+		 * was not sent is tried again by the caller's loop; one with no
+		 * completion may still go out and never is.
+		 */
+		w = dump_mgntframe_and_wait_write(padapter, pmgntframe, 500);
+		if (w == RTW_MGNT_TX_SENT)
+			rtw_msleep_os(50);
+		ack = w == RTW_MGNT_TX_SENT;
+		ret = w == RTW_MGNT_TX_NOT_SENT ? _FAIL : _SUCCESS;
+#ifdef CONFIG_DEBUG_CFG80211
+		RTW_INFO("%s, write outcome %u\n", __func__, w);
+#endif
+#else
 		if (dump_mgntframe_and_wait_ack(padapter, pmgntframe) != _SUCCESS) {
 			ack = _FALSE;
 			ret = _FAIL;
+			w = RTW_MGNT_TX_NOT_SENT;
 
 #ifdef CONFIG_DEBUG_CFG80211
 			RTW_INFO("%s, ack == _FAIL\n", __func__);
 #endif
 		} else {
 
-#ifdef CONFIG_XMIT_ACK
 			if (!MLME_IS_MESH(padapter)) /* TODO: remove this sleep for all mode */
 				rtw_msleep_os(50);
-#endif
 #ifdef CONFIG_DEBUG_CFG80211
 			RTW_INFO("%s, ack=%d, ok!\n", __func__, ack);
 #endif
 			ret = _SUCCESS;
 		}
+#endif /* CONFIG_XMIT_ACK */
 	} else {
+		/* not awaited: reported as before, once handed over */
 		dump_mgntframe(padapter, pmgntframe);
 		ret = _SUCCESS;
 	}
+	if (outcome)
+		*outcome = w;
 
 exit:
 	#ifdef CONFIG_P2P
@@ -9510,7 +9644,7 @@ u8 rtw_mgnt_tx_handler(_adapter *adapter, u8 *buf)
 		return H2C_PARAMETERS_ERROR;
 
 	if (_cfg80211_rtw_mgmt_tx(adapter, mgnt_parm->tx_ch, mgnt_parm->no_cck,
-		mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack) == _SUCCESS)
+		mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack, mgnt_parm->outcome) == _SUCCESS)
 		rst = H2C_SUCCESS;
 
 	return rst;
@@ -9566,6 +9700,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 #endif
 	int ret = 0;
 	u8 tx_ret;
+	u8 outcome = RTW_MGNT_TX_NOT_SENT;
 	int wait_ack = 1;
 	const u8 *dump_buf = buf;
 	size_t dump_len = len;
@@ -9792,7 +9927,7 @@ dump:
 
 		rtw_mi_set_scan_deny(padapter, 1000);
 		rtw_mi_scan_abort(padapter, _TRUE);
-		tx_ret = rtw_mgnt_tx_cmd(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK);
+		tx_ret = rtw_mgnt_tx_cmd(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK, &outcome);
 		if (tx_ret == _SUCCESS
 			|| (dump_cnt >= dump_limit && rtw_get_passing_time_ms(start) >= retry_guarantee_ms))
 			break;
@@ -9801,8 +9936,11 @@ dump:
 			rtw_msleep_os(sleep_ms);
 	}
 
-	/* every try ran or never will (rtw_cmd_wait()): this is the verdict */
-	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
+	/*
+	 * every try ran or never will (rtw_cmd_wait()): this is the verdict; a
+	 * write with no completion (it may still go out) is not acknowledged
+	 */
+	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL);
 
 	if (tx_ret != _SUCCESS || dump_cnt > 1) {
 		RTW_INFO(FUNC_ADPT_FMT" %s (%d/%d) in %d ms\n", FUNC_ADPT_ARG(padapter),
@@ -11901,6 +12039,11 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #if (KERNEL_VERSION(3, 8, 0) <= LINUX_VERSION_CODE)
 	wiphy->features |= NL80211_FEATURE_SAE;
 #endif
+
+#if RTW_SCAN_REQUEST_HAS_DURATION
+	/* a scan request's dwell per channel is taken (cfg80211_rtw_scan()) */
+	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL);
+#endif
 }
 
 #ifdef CONFIG_RFKILL_POLL
@@ -12203,7 +12346,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 				rtw_mi_scan_abort(padapter, _TRUE);
 
 				RTW_INFO("SAE: Tx auth Confirm\n");
-				tx_ret = rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY);
+				tx_ret = rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY, NULL);
 
 			}
 			rtw_ps_deny_cancel(padapter, PS_DENY_MGNT_TX);

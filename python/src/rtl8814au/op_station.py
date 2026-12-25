@@ -55,6 +55,17 @@ def _bytes(s, way):
     return s.get(STA + way + '_BYTES64', s.get(STA + way + '_BYTES'))
 
 
+def _bss_param(b):
+    """NL80211_STA_INFO_BSS_PARAM: nl80211_send_station puts the DTIM period and the beacon interval always, each
+    flag only when it is set (absent: false); null when the driver left the nest out."""
+    if b is None:
+        return None
+    p = 'NL80211_STA_BSS_PARAM_'
+    return {'dtim_period': b.get(p + 'DTIM_PERIOD'), 'beacon_interval_tu': b.get(p + 'BEACON_INTERVAL'),
+            'cts_protection': bool(b.get(p + 'CTS_PROT')), 'short_preamble': bool(b.get(p + 'SHORT_PREAMBLE')),
+            'short_slot_time': bool(b.get(p + 'SHORT_SLOT_TIME'))}
+
+
 def _station(m, a):
     s = a.get('NL80211_ATTR_STA_INFO') or {}
     raw = s.get(STA + 'STA_FLAGS')
@@ -66,6 +77,7 @@ def _station(m, a):
             'rx_packets': s.get(STA + 'RX_PACKETS'), 'tx_packets': s.get(STA + 'TX_PACKETS'),
             'tx_retries': s.get(STA + 'TX_RETRIES'), 'tx_failed': s.get(STA + 'TX_FAILED'),
             'tx_bitrate': _rate(m, s.get(STA + 'TX_BITRATE')), 'rx_bitrate': _rate(m, s.get(STA + 'RX_BITRATE')),
+            'bss_param': _bss_param(s.get(STA + 'BSS_PARAM')),
             'flags': _flags(m, raw) if raw is not None else None}
 
 

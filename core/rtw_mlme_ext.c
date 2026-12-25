@@ -8739,6 +8739,49 @@ s32 dump_mgntframe_and_wait(_adapter *padapter, struct xmit_frame *pmgntframe, i
 	return ret;
 }
 
+/*
+ * Send a management frame once and wait, at most @timeout_ms, for what became
+ * of its write to the bus, the USB completion: RTW_MGNT_TX_SENT once the write
+ * completed, RTW_MGNT_TX_NOT_SENT when the frame was refused before it reached
+ * the bus or its write failed (nothing of it went out), RTW_MGNT_TX_UNKNOWN
+ * when no completion came within the bound (it may still go out). The outcome
+ * is read under the lock the completion takes. Only the context this wait set
+ * is cleared from the buffer: a buffer whose write completed, or that a refusal
+ * freed, is back in the pool and may carry another wait's.
+ */
+u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct xmit_buf *pxmitbuf = pmgntframe->pxmitbuf;
+	struct submit_ctx sctx;
+	_irqL irqL;
+	bool sent;
+	u8 outcome;
+
+	if (RTW_CANNOT_RUN(padapter)) {
+		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, pmgntframe);
+		return RTW_MGNT_TX_NOT_SENT;
+	}
+
+	rtw_sctx_init(&sctx, timeout_ms);
+	pxmitbuf->sctx = &sctx;
+
+	sent = rtw_hal_mgnt_xmit(padapter, pmgntframe) == _SUCCESS;
+	if (sent)
+		rtw_sctx_wait(&sctx, __func__);
+
+	_enter_critical(&pxmitpriv->lock_sctx, &irqL);
+	if (pxmitbuf->sctx == &sctx) {
+		pxmitbuf->sctx = NULL;
+		outcome = sent ? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;
+	} else
+		outcome = sent && sctx.status == RTW_SCTX_DONE_SUCCESS ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;
+	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
+
+	return outcome;
+}
+
 s32 dump_mgntframe_and_wait_ack_timeout(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms)
 {
 #ifdef CONFIG_XMIT_ACK
@@ -16735,7 +16778,8 @@ u8 rtw_scan_backop_decision(_adapter *adapter)
 #endif
 
 #define SCANNING_TIMEOUT_EX	2000
-u32 rtw_scan_timeout_decision(_adapter *padapter)
+/* the timeout of a scan whose request names a dwell per channel of @duration ms (0: none) */
+u32 rtw_scan_timeout_decision(_adapter *padapter, u16 duration)
 {
 	u32 back_op_times= 0;
 	u8 max_chan_num;
@@ -16754,8 +16798,8 @@ u32 rtw_scan_timeout_decision(_adapter *padapter)
 		back_op_times = (max_chan_num / ss->scan_cnt_max) * ss->backop_ms;
 	#endif
 
-	if (ss->duration)
-		scan_ms = ss->duration;
+	if (duration)
+		scan_ms = duration;
 	else
 	#if defined(CONFIG_RTW_ACS) && defined(CONFIG_RTW_ACS_DBG)
 	if (IS_ACS_ENABLE(padapter) && rtw_is_acs_st_valid(padapter))
@@ -17694,6 +17738,10 @@ operation_by_state:
 		else
 			scan_ms = 40;
 #else
+		/* the dwell per channel the request named (0: none), as the timeout estimate takes it */
+		if (ss->duration)
+			scan_ms = ss->duration;
+		else
 		#if defined(CONFIG_RTW_ACS) && defined(CONFIG_RTW_ACS_DBG)
 		if (IS_ACS_ENABLE(padapter) && rtw_is_acs_st_valid(padapter))
 			scan_ms = rtw_acs_get_adv_st(padapter);

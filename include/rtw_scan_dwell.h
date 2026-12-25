@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * The dwell per channel a cfg80211 scan request names (cfg80211_rtw_scan()),
+ * as the survey's channel timer takes it. No driver around it:
+ * tools/scan-dwell-test runs it on the build host.
+ *
+ * nl80211 gives the dwell in TUs of 1024 us (NL80211_ATTR_MEASUREMENT_DURATION,
+ * `iw scan duration N`); the survey takes ms in a u16
+ * (struct sitesurvey_parm.duration, where 0 keeps the survey's own time per
+ * channel, SURVEY_TO). The ms are rounded up, so a channel is never left
+ * before the time asked, and a dwell whose ms do not fit the u16 is refused,
+ * never clamped: the request then asked for something the survey cannot do.
+ *
+ * Needs u16 and u32 from the includer.
+ */
+#ifndef __RTW_SCAN_DWELL_H_
+#define __RTW_SCAN_DWELL_H_
+
+/* the longest dwell the survey's u16 of ms holds */
+#define RTW_SCAN_DWELL_MS_MAX 0xffff
+
+/*
+ * rtw_scan_dwell_ms - the survey's dwell per channel for a request's dwell
+ * @tu: the request's dwell in TUs (0: it names none)
+ * @ms: gets the dwell in ms, rounded up (0 when @tu is 0)
+ *
+ * Returns 0, or -1 when the dwell does not fit the survey's u16 of ms
+ * (@ms is left alone then).
+ */
+static inline int rtw_scan_dwell_ms(u16 tu, u16 *ms)
+{
+	u32 v = ((u32)tu * 1024 + 999) / 1000;
+
+	if (v > RTW_SCAN_DWELL_MS_MAX)
+		return -1;
+	*ms = (u16)v;
+	return 0;
+}
+
+#endif /* __RTW_SCAN_DWELL_H_ */

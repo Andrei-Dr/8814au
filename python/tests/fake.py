@@ -122,9 +122,11 @@ RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_PO
 # that need a power in force (world(base_mbm=...); owed: base_tx_power, which a recording of an interface reply
 # carrying its power level replaces). Any power the modeled chip's steps can express does; the tests read it here
 MODELED_BASE_MBM = 1800
-# the power save state cfg80211 gives a new interface (owed: power_save): a kernel build option
-# (CONFIG_CFG80211_DEFAULT_PS, default y), not a fact of the driver; a test that needs the other sets ifaces[n]['ps']
-DEFAULT_PS = True
+# the power save state cfg80211 keeps for an interface that is up (owed: power_save): cfg80211 starts it from
+# WIPHY_FLAG_PS_ON_BY_DEFAULT, which the driver clears unless rtw_power_mgnt asks for power save (it does not by
+# default), and asks the driver for it at interface up, taking it as off when the driver refuses: a build without
+# power save refuses "on" (cfg80211_rtw_set_power_mgmt). A test that needs the other sets ifaces[n]['ps']
+DEFAULT_PS = False
 PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
             True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
 # the wiphy parameters (owed: wiphy_params): what this driver's cfg80211_rtw_set_wiphy_params takes
@@ -311,12 +313,13 @@ def regulatory():
     }
 
 
-def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None):
+def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None, ext_features=None):
     """A variant of the recorded wiphy (wiphy_variant): commands removed, features, ciphers or bands replaced
-    ({band: [freq, or (freq, 'disabled')]})."""
+    ({band: [freq, or (freq, 'disabled')]}), extended features given (names without NL80211_EXT_FEATURE_, or
+    index numbers: the recording's array has none set)."""
     e = w['wiphys'][WIPHY]['edits']
     e['drop_commands'] = list(drop_commands)
-    for k, v in (('features', features), ('ciphers', ciphers), ('bands', bands)):
+    for k, v in (('features', features), ('ciphers', ciphers), ('bands', bands), ('ext_features', ext_features)):
         if v is not None:
             e[k] = v
     return w
@@ -461,6 +464,15 @@ class FakeTransport(Transport):
             a['NL80211_ATTR_FEATURE_FLAGS'] = e['features']
         if 'ciphers' in e and 'NL80211_ATTR_CIPHER_SUITES' in a:
             a['NL80211_ATTR_CIPHER_SUITES'] = list(e['ciphers'])
+        if 'ext_features' in e and 'NL80211_ATTR_EXT_FEATURES' in a:
+            # nl80211_send_wiphy: the wiphy's ext_features array whole (the recording's has no bit set), bit N of
+            # byte N / 8 for index N
+            idx = [f if isinstance(f, int) else _M.value('nl80211_ext_feature_index', 'NL80211_EXT_FEATURE_' + f)
+                   for f in e['ext_features']]
+            bits = bytearray(max([8] + [i // 8 + 1 for i in idx]))
+            for i in idx:
+                bits[i // 8] |= 1 << (i % 8)
+            a['NL80211_ATTR_EXT_FEATURES'] = bytes(bits)
         if e.get('bands') is not None:
             a.pop('NL80211_ATTR_WIPHY_BANDS', None)  # replaced by one message of their own (_wiphy_msgs)
         return {'cmd': msg['cmd'], 'attrs': a}
@@ -642,7 +654,8 @@ class FakeTransport(Transport):
             return self._set_tx_bitrate_mask(attrs)
         if cmd == 'NL80211_CMD_SET_POWER_SAVE':
             # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
-            # monitor vif (cfg80211_rtw_set_power_mgmt), else records it, and cfg80211 keeps the new state
+            # monitor vif (cfg80211_rtw_set_power_mgmt), then "on" in a build without LPS (EOPNOTSUPP: the default
+            # build; w['lps'] models one with power save), else records it, and cfg80211 keeps the new state
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             self.model('power_save')
             on = attrs['NL80211_ATTR_PS_STATE'] == PS_STATE[True]
@@ -650,6 +663,8 @@ class FakeTransport(Transport):
                 return []
             if i.get('vif'):
                 raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
+            if on and not self.w.get('lps'):
+                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
             i['ps'] = on
             return []
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' not in attrs:
@@ -814,6 +829,10 @@ class FakeTransport(Transport):
         sub = self.scan_subs.get(i['ifindex'])
         if sub is None or sub.closed:
             raise AssertionError('fake: TRIGGER_SCAN before the scan multicast group was joined')
+        tu = attrs.get('NL80211_ATTR_MEASUREMENT_DURATION')
+        if tu is not None and (tu * 1024 + 999) // 1000 > 0xffff:
+            # cfg80211_rtw_scan: a dwell whose ms do not fit the survey's u16 (rtw_scan_dwell_ms) is refused
+            raise TransportError(errno.EINVAL, 'Invalid argument')
         outcome = self.w.get('scan', {}).get(n, 'done')
         if outcome == 'busy':
             raise TransportError(errno.EBUSY, 'Device or resource busy')

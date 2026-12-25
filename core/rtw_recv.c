@@ -19,6 +19,7 @@
 #include <rtw_rx_body.h>
 #include <rtw_rx_defrag.h>
 #include <rtw_rx_mon_walk.h>
+#include <rtw_tx_rate_info.h>
 
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 static void rtw_signal_stat_timer_hdl(void *ctx);
@@ -6604,6 +6605,10 @@ static void rx_query_phy_status_of(
 	/* If bw is initial value, get from phy status */
 	if (pattrib->bw == CHANNEL_WIDTH_MAX)
 		pattrib->bw = p_phy_info->band_width;
+
+	/* the rate and width the station dump reports, as one store: a reader sees one frame's pair */
+	if (psta && IsFrameTypeData(wlanhdr) && !is_ra_bmc)
+		WRITE_ONCE(psta->rx_rate_bw, rtw_rx_rate_pack(pattrib->data_rate, pattrib->bw));
 
 	{
 		precvframe->u.hdr.psta = NULL;

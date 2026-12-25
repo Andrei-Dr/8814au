@@ -251,6 +251,14 @@ class Live(object):
         w = self.wiphys().get(wiphy, {})
         return set(self.m.name('nl80211_commands', c) for c in w.get('NL80211_ATTR_SUPPORTED_COMMANDS', []))
 
+    def ext_features(self, wiphy):
+        """The nl80211_ext_feature_index numbers WIPHY advertises, ascending: bit N of NL80211_ATTR_EXT_FEATURES is
+        byte N / 8, bit N % 8 (wiphy_ext_feature_isset). None when the dump carries no such attribute."""
+        bits = self.wiphys().get(wiphy, {}).get('NL80211_ATTR_EXT_FEATURES')
+        if bits is None:
+            return None
+        return [n for n in range(len(bits) * 8) if bits[n // 8] & (1 << (n % 8))]
+
     def iftypes(self, wiphy):
         w = self.wiphys().get(wiphy, {})
         names = w.get('NL80211_ATTR_SUPPORTED_IFTYPES', []) + w.get('NL80211_ATTR_SOFTWARE_IFTYPES', [])

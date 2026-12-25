@@ -66,6 +66,13 @@ Parent skill: rtl8814au
       },
       "type": "array"
     },
+    "ext_features": {
+      "description": "the extended features the wiphy advertises (NL80211_ATTR_EXT_FEATURES), as nl80211_ext_feature_index names them without NL80211_EXT_FEATURE_, in index order; a bit the SDK's vendored names lack reads unknown:<N>",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
     "features": {
       "items": {
         "type": "string"
@@ -99,6 +106,7 @@ Parent skill: rtl8814au
     "commands",
     "ciphers",
     "features",
+    "ext_features",
     "bands"
   ],
   "type": "object"

@@ -6,7 +6,7 @@ from ..kernel import other_phys, net_iface, our_ifaces
 from ._setup import VIF
 
 OP = 'station.list'
-COUNTS = ('rx_packets', 'tx_packets', 'rx_bytes', 'tx_bytes', 'tx_retries', 'tx_failed')
+COUNTS = ('rx_packets', 'tx_packets', 'rx_bytes', 'tx_bytes', 'tx_retries', 'tx_failed', 'connected_s')
 
 
 def case_a_station_lists_at_most_its_ap(ctx):
@@ -14,6 +14,19 @@ def case_a_station_lists_at_most_its_ap(ctx):
     r = ctx.result(OP, {'ifname': ifname})
     ctx.only_when(ctx.result('iface.info', {'ifname': ifname})['iftype'] == 'station', '%s is no station' % ifname)
     ctx.expect(len(r['stations']) <= 1, 'a station lists %d peers' % len(r['stations']))
+
+
+def case_a_linked_station_reports_its_aps_beacon_parameters(ctx):
+    ifname = ctx.need_iface()
+    ctx.only_when(ctx.result('iface.info', {'ifname': ifname})['iftype'] == 'station', '%s is no station' % ifname)
+    r = ctx.result(OP, {'ifname': ifname})
+    ctx.only_when(r['stations'], '%s has no link (join an AP)' % ifname)
+    b = r['stations'][0]['bss_param']
+    ctx.expect(b is not None, 'a linked station reports no beacon parameters of its AP')
+    if b is not None:
+        ctx.expect(b['dtim_period'] and b['beacon_interval_tu'],
+                   'DTIM period %r, beacon interval %r: a 0 stands in for a value not known'
+                   % (b['dtim_period'], b['beacon_interval_tu']))
 
 
 def case_counts_do_not_go_backwards(ctx):

@@ -624,7 +624,12 @@
       "runtime": null
     }
   ],
-  "ext_features": [],
+  "ext_features": [
+    {
+      "name": "NL80211_EXT_FEATURE_SET_SCAN_DWELL",
+      "guard": ["CONFIG_IOCTL_CFG80211", "RTW_SCAN_REQUEST_HAS_DURATION"]
+    }
+  ],
   "ciphers": [
     {
       "name": "WLAN_CIPHER_SUITE_WEP40",

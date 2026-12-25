@@ -105,11 +105,21 @@ def test_adapter_capabilities():
     assert 'NL80211_CMD_SET_CHANNEL' in r['commands']
     assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC', 'SMS4', '00-0f-ac:9']
     assert r['features'] == ['SK_TX_STATUS', 'INACTIVITY_TIMER']
+    assert r['ext_features'] == []
     # an edited wiphy without HT/VHT capabilities offers 20 MHz only
     assert r['bands'] == {'2ghz': {'freqs': [2412, 2437], 'disabled': [2484], 'widths': [20], 'flags': {}},
                           '5ghz': {'freqs': [5180, 5220], 'disabled': [], 'widths': [20], 'flags': {}}}
     assert valid(call('adapter.capabilities', {'adapter': 'wlan0'}, w=w))['phy'] == 'phy0'
     assert call('adapter.capabilities', {'adapter': 'phy1'})['error']['code'] == 'not_our_driver'
+
+
+def test_adapter_capabilities_names_the_extended_features_in_index_order():
+    # NL80211_ATTR_EXT_FEATURES: bit N of the byte array (byte N / 8, bit N % 8) is nl80211_ext_feature_index N;
+    # a bit the vendored names lack reads unknown:<N>, with a warning
+    w = fake.edit_wiphy(fake.world(), ext_features=['SET_SCAN_DWELL', 'VHT_IBSS', 250])
+    env = call('adapter.capabilities', {'adapter': 'phy0'}, w=w)
+    assert valid(env)['ext_features'] == ['VHT_IBSS', 'SET_SCAN_DWELL', 'unknown:250']
+    assert any('nl80211_ext_feature_index value 250' in x for x in env['warnings']), env['warnings']
 
 
 def test_adapter_capabilities_as_recorded():
@@ -119,6 +129,7 @@ def test_adapter_capabilities_as_recorded():
     r = valid(call('adapter.capabilities', {'adapter': 'phy0'}))
     assert r['ciphers'] == ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC']
     assert r['features'] == ['SAE', 'SCAN_FLUSH', 'ADVERTISE_CHAN_LIMITS']
+    assert r['ext_features'] == []  # the recording's NL80211_ATTR_EXT_FEATURES (an older module) has no bit set
     assert {'NL80211_CMD_NEW_INTERFACE', 'NL80211_CMD_SET_INTERFACE', 'NL80211_CMD_SET_CHANNEL'} <= set(r['commands'])
     two, five = r['bands']['2ghz'], r['bands']['5ghz']
     assert two['freqs'] == list(range(2412, 2473, 5)) + [2484] and two['disabled'] == []

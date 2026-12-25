@@ -43,6 +43,19 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - These three were taken and ignored before: a fragmentation threshold below the maximum, a coverage class
   and a change the driver does not know are refused now, so a hostapd `fragm_threshold` under 2346 meets the
   refusal where it used to be accepted and not applied (leave it unset, or -1 for off).
+- No power save in the default build (`CONFIG_POWER_SAVING = n`: no LPS, no IPS): `iw dev <if> set power_save on`
+  and `iwconfig <if> power on` are refused with EOPNOTSUPP, and `get power_save` answers `off`, the radio's
+  state. A build with power save takes "on" and enters LPS only as a station linked to an AP.
+- In `iw dev <if> station dump`, `rx bitrate` names no short guard interval: the chip's receive status carries
+  none, so a frame sent with it shows the long one's bitrate (about 10% low). `rx bytes` counts the data frames
+  as they arrived, before reordering and the replay check, so a duplicate the reorder window drops counts
+  twice; `rx packets` counts what reached the network stack.
+- The adapter cannot wake the host. `iw phy` lists Wake-on-WLAN "wake up on anything" and
+  `iw phy <phy> wowlan enable any` is taken (so is NetworkManager's `wake-on-wlan`), but that entry is a stub: the
+  default build has no WoWLAN (`CONFIG_WOWLAN` is unsupported) and no suspend op. With it enabled, cfg80211 skips
+  its disconnect at system suspend, and the driver disassociates, reports the disconnect itself and powers the chip
+  down, after marking the link to be roamed back to at resume; without it, cfg80211 disconnects at suspend. Either way
+  nothing the adapter receives wakes the machine.
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
   (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:

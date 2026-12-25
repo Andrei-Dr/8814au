@@ -772,7 +772,7 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state);
 #define mlmeext_assign_scan_backop_flags_mesh(mlmeext, flags) do {} while (0)
 #endif /* defined(CONFIG_SCAN_BACKOP) && defined(CONFIG_RTW_MESH) */
 
-u32 rtw_scan_timeout_decision(_adapter *padapter);
+u32 rtw_scan_timeout_decision(_adapter *padapter, u16 duration);
 
 void init_mlme_default_rate_set(_adapter *padapter);
 int init_mlme_ext_priv(_adapter *padapter);
@@ -1011,6 +1011,11 @@ void update_mgntframe_attrib(_adapter *padapter, struct pkt_attrib *pattrib);
 void update_mgntframe_attrib_addr(_adapter *padapter, struct xmit_frame *pmgntframe);
 void dump_mgntframe(_adapter *padapter, struct xmit_frame *pmgntframe);
 s32 dump_mgntframe_and_wait(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
+/* what became of a management frame's write to the bus (dump_mgntframe_and_wait_write()) */
+#define RTW_MGNT_TX_NOT_SENT	0	/* refused before the bus, or the write failed: nothing went out */
+#define RTW_MGNT_TX_SENT	1	/* the write completed (or the frame was handed over without a wait) */
+#define RTW_MGNT_TX_UNKNOWN	2	/* no completion within the bound: it may still go out */
+u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
 s32 dump_mgntframe_and_wait_ack(_adapter *padapter, struct xmit_frame *pmgntframe);
 s32 dump_mgntframe_and_wait_ack_timeout(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
 

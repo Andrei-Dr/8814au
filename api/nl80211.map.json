@@ -129,6 +129,8 @@
       "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info",
       "NL80211_ATTR_BSS": "nested:nl80211_bss",
       "NL80211_ATTR_SCAN_FREQUENCIES": "u32-items",
+      "NL80211_ATTR_MEASUREMENT_DURATION": "u16",
+      "NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY": "flag",
       "NL80211_ATTR_SCAN_SSIDS": "binary-items",
       "NL80211_ATTR_STATUS_CODE": "u16",
       "NL80211_ATTR_REASON_CODE": "u16",
@@ -230,7 +232,15 @@
       "NL80211_STA_INFO_STA_FLAGS": "binary",
       "NL80211_STA_INFO_RX_BYTES64": "u64",
       "NL80211_STA_INFO_TX_BYTES64": "u64",
-      "NL80211_STA_INFO_CHAIN_SIGNAL": "s8-indexed"
+      "NL80211_STA_INFO_CHAIN_SIGNAL": "s8-indexed",
+      "NL80211_STA_INFO_BSS_PARAM": "nested:nl80211_sta_bss_param"
+    },
+    "nl80211_sta_bss_param": {
+      "NL80211_STA_BSS_PARAM_CTS_PROT": "flag",
+      "NL80211_STA_BSS_PARAM_SHORT_PREAMBLE": "flag",
+      "NL80211_STA_BSS_PARAM_SHORT_SLOT_TIME": "flag",
+      "NL80211_STA_BSS_PARAM_DTIM_PERIOD": "u8",
+      "NL80211_STA_BSS_PARAM_BEACON_INTERVAL": "u16"
     },
     "nl80211_rate_info": {
       "NL80211_RATE_INFO_BITRATE": "u16",

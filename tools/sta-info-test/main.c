@@ -150,6 +150,80 @@ static void test_rate_all(void)
 			}
 }
 
+static bool rx_rate_is(u8 rate, u8 bw, u8 kind, u8 mcs, u8 nss, u8 out_bw,
+		       u16 legacy)
+{
+	struct rtw_tx_rate_info r;
+
+	memset(&r, 0xa5, sizeof(r));
+	if (!rtw_rx_rate_decode(rtw_rx_rate_pack(rate, bw), &r))
+		return false;
+	return r.kind == kind && r.mcs == mcs && r.nss == nss && r.bw == out_bw
+	       && !r.sgi && r.legacy == legacy;
+}
+
+/*
+ * A received frame's rate and width, packed as the receive path stores them
+ * and decoded as the station dump reads them.
+ */
+static void test_rx_rate_fixed(void)
+{
+	struct rtw_tx_rate_info r;
+	u8 untouched[sizeof(r)];
+
+	/* legacy rates are 20 MHz whatever the phy status said */
+	CHECK(rx_rate_is(0x00, 0, RTW_TXR_LEGACY, 0, 1, 0, 10));
+	CHECK(rx_rate_is(0x0b, 1, RTW_TXR_LEGACY, 0, 1, 0, 540));
+	/* HT at most 40 MHz */
+	CHECK(rx_rate_is(0x13, 1, RTW_TXR_HT, 7, 1, 1, 0));
+	CHECK(rx_rate_is(0x1b, 2, RTW_TXR_HT, 15, 2, 1, 0));
+	/* VHT at the width the frame came at */
+	CHECK(rx_rate_is(0x35, 0, RTW_TXR_VHT, 9, 1, 0, 0));
+	CHECK(rx_rate_is(0x35, 2, RTW_TXR_VHT, 9, 1, 2, 0));
+	CHECK(rx_rate_is(0x3f, 3, RTW_TXR_VHT, 9, 2, 3, 0));
+	/* 80+80 counts as 160 */
+	CHECK(rx_rate_is(0x3f, 4, RTW_TXR_VHT, 9, 2, 3, 0));
+	/* the receive status names no guard interval: bit 7 is not taken as one */
+	CHECK(rx_rate_is(0xb5, 2, RTW_TXR_VHT, 9, 1, 2, 0));
+
+	/* no rate, no width known (CHANNEL_WIDTH_MAX: no phy status): nothing kept */
+	CHECK(rtw_rx_rate_pack(0x54, 2) == 0);
+	CHECK(rtw_rx_rate_pack(0x7f, 0) == 0);
+	CHECK(rtw_rx_rate_pack(0x35, 5) == 0);
+	CHECK(rtw_rx_rate_pack(0x35, 7) == 0);
+	CHECK(rtw_rx_rate_pack(0x35, 0xff) == 0);
+	/* and nothing kept decodes to nothing, the output not written */
+	memset(&r, 0x5a, sizeof(r));
+	memset(untouched, 0x5a, sizeof(untouched));
+	CHECK(!rtw_rx_rate_decode(0, &r));
+	CHECK(!memcmp(&r, untouched, sizeof(r)));
+	/* CCK 1M at 20 MHz is a rate, not the empty word */
+	CHECK(rtw_rx_rate_pack(0x00, 0) != 0);
+}
+
+/* every rate code against every width: the TX decoder's answer at that width, long GI */
+static void test_rx_rate_all(void)
+{
+	unsigned int rate, bw;
+
+	for (rate = 0; rate < 256; rate++)
+		for (bw = 0; bw < 256; bw++) {
+			struct rtw_tx_rate_info got, want;
+			u16 w = rtw_rx_rate_pack(rate, bw);
+			bool kept = (rate & 0x7f) <= 0x53 && bw <= 4;
+
+			CHECK((w != 0) == kept);
+			if (!kept)
+				continue;
+			memset(&got, 0xa5, sizeof(got));
+			memset(&want, 0xa5, sizeof(want));
+			CHECK(rtw_rx_rate_decode(w, &got));
+			CHECK(rtw_tx_rate_decode(rate & 0x7f, bw, bw, &want));
+			CHECK(!memcmp(&got, &want, sizeof(got)));
+			CHECK(!got.sgi);
+		}
+}
+
 /*
  * The rate source, over every input, against the order the TX descriptor
  * is filled in: fixed, else initial while the firmware does not adapt, else
@@ -1674,6 +1748,8 @@ int main(void)
 {
 	test_rate_fixed();
 	test_rate_all();
+	test_rx_rate_fixed();
+	test_rx_rate_all();
 	test_rate_source();
 	test_txrpt_fixed();
 	test_txrpt_late();
