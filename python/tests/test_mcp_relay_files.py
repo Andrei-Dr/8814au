@@ -1188,6 +1188,41 @@ def test_a_relayed_answer_with_a_number_no_counter_holds_is_refused(tmp_path, mo
     assert env['ok'] is False and env['error']['code'] == 'permission', env
 
 
+def error_answer(op, data):
+    from rtl8814au.errors import Rtl8814auError
+    env = error_envelope(load(), op, Rtl8814auError('kernel', 'the kernel said no'))
+    env['error']['data'] = data
+    return env
+
+
+@pytest.mark.parametrize('op,args', [('iface.list', {}), ('monitor.sample', {'ifname': 'wlan0'})])
+@pytest.mark.parametrize('data', [{'n': float('nan')}, {'n': float('inf')}, {'n': 10 ** 400}, [U64]],
+                         ids=['nan', 'inf', '10**400', '2**64'])
+def test_a_relayed_error_with_a_number_no_counter_holds_is_refused(tmp_path, monkeypatch, op, args, data):
+    # an error is the radio host's answer too: NaN would reach the client as JSON no parser takes
+    monkeypatch.setenv('RELAY_TEST_ENVELOPE', json.dumps(error_answer(op, data)))
+    (tmp_path / 'answers.json').write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, op, args, [])
+    assert env['ok'] is False and env['error']['code'] == 'permission', env
+
+
+@pytest.mark.parametrize('op,args', [('iface.list', {}), ('monitor.sample', {'ifname': 'wlan0'})])
+def test_a_relayed_error_with_numbers_a_counter_holds_is_its_own(tmp_path, monkeypatch, op, args):
+    monkeypatch.setenv('RELAY_TEST_ENVELOPE', json.dumps(error_answer(op, {'n': U64 - 1, 'f': 0.5})))
+    (tmp_path / 'answers.json').write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, op, args, [])
+    assert env['ok'] is False and env['error']['code'] == 'kernel', env
+
+
+def test_a_mac_reasons_detail_is_cut_at_its_source_so_both_modes_say_the_same():
+    from rtl8814au._capture import frame, macrx
+    own = macrx.unavailable('no_ethtool')['reason']
+    why = macrx.unavailable('no_ethtool', 'x' * 5000)
+    assert why['reason'] == own + ' (' + 'x' * macrx.DETAIL_MOST + '... (cut))', why['reason'][-40:]
+    assert frame.reason_of(why) == why
+    assert macrx.unavailable('no_ethtool', 'y' * macrx.DETAIL_MOST)['reason'] == own + ' (' + 'y' * 200 + ')'
+
+
 def test_a_relayed_answer_with_numbers_a_counter_holds_is_taken(tmp_path, monkeypatch):
     result = {'n': U64 - 1, 'm': -(1 << 63), 'f': 0.5}
     monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(result))

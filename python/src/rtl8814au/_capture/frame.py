@@ -306,14 +306,14 @@ class BadTally(ValueError):
 
 
 # The most of the radio host's own words a report carries (a reason's detail, the helper's version): as much as
-# the relay names of a JSON-RPC error's text. Longer text is cut, and marked cut.
-HOST_TEXT_MOST = 200
+# a reason's detail holds in either mode, and the relay names of a JSON-RPC error's text. Longer is cut, marked.
+HOST_TEXT_MOST = macrx.DETAIL_MOST
 U64 = 1 << 64          # a ring or MAC counter is 64-bit at most (the ethtool -S totals are u64)
 
 
 def host_text(text, most=HOST_TEXT_MOST):
     """TEXT, words of the radio host's own, cut to MOST characters (marked when cut)."""
-    return text if len(text) <= most else text[:most] + '... (cut)'
+    return macrx.cut(text, most)
 
 
 def _whole(v):
@@ -353,7 +353,7 @@ def reason_of(why):
         return {'code': why['code'], 'reason': own}
     if not (said.startswith(own + ' (') and said.endswith(')')):
         raise BadTally('the reason given for %s is not the SDK\'s own' % why['code'])
-    return macrx.unavailable(why['code'], host_text(said[len(own) + 2:-1]))
+    return macrx.unavailable(why['code'], said[len(own) + 2:-1])      # cut there, as at the source
 
 
 def no_signal_of(frames, ampdu):

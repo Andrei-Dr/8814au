@@ -45,10 +45,20 @@ def totals(names, values):
     return Totals(sum(by[name] for name in OK_ROWS), by[FIFO_ROW], by[READS_ROW])
 
 
+# The most of a detail a reason carries (the errors of every interface asked, say): longer is cut, marked cut.
+DETAIL_MOST = 200
+
+
+def cut(text, most=DETAIL_MOST):
+    """TEXT cut to MOST characters, marked when cut. Cutting twice gives what cutting once gives."""
+    return text if len(text) <= most else text[:most] + '... (cut)'
+
+
 def unavailable(code, detail=None):
-    """{code, reason} for CODE (one of CODES; another is a KeyError), the reason followed by DETAIL when given."""
+    """{code, reason} for CODE (one of CODES; another is a KeyError), the reason followed by DETAIL when given,
+    cut at DETAIL_MOST."""
     reason = _REASONS[code]
-    return {'code': code, 'reason': reason if detail is None else '%s (%s)' % (reason, detail)}
+    return {'code': code, 'reason': reason if detail is None else '%s (%s)' % (reason, cut(detail))}
 
 
 def window(before, after):
