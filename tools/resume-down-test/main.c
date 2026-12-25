@@ -3,7 +3,10 @@
  * Which interfaces a system resume brings up: see the Makefile. The open
  * here leaves what _netdev_open() leaves on the interface it is given: marked
  * open to the driver, carrier on, queue awake, and the chip brought up when
- * the adapter was unloaded.
+ * the adapter was unloaded. With open_fails it leaves what the error path of
+ * _netdev_open() leaves after a bring-up that failed: marked up (the mark is
+ * set at entry and the error path does not take it back), not loaded, carrier
+ * off, queue stopped, net_closed untouched.
  */
 #include <signal.h>
 #include <stdbool.h>
@@ -49,7 +52,7 @@ struct _ADAPTER {
 #define rcu_read_unlock() do {} while (0)
 #define netif_running(d) ((d)->running)
 
-static int bringups, opens, roams;
+static int bringups, opens, roams, open_fails;
 
 static bool rtw_cfg80211_mon_vif_running(_adapter *a) { return a->mon_vif_running; }
 static void rtw_clr_surprise_removed(_adapter *a) { (void)a; }
@@ -86,6 +89,12 @@ static int pm_netdev_open(struct net_device *d, u8 normal)
 	a = the_primary;
 	opens++;
 	a->netif_up = _TRUE;
+	if (open_fails) {
+		a->bup = _FALSE;
+		d->carrier = false;
+		d->queue_on = false;
+		return -1;
+	}
 	if (!a->bup) {
 		bringups++;
 		a->bup = _TRUE;
@@ -128,7 +137,7 @@ static void rig_init(struct rig *r, int ifaces, bool main_up, bool vif_up, bool 
 	if (ifaces > 1)
 		r->nd[1].running = second_up;
 	the_primary = &r->a[0];
-	bringups = opens = roams = 0;
+	bringups = opens = roams = open_fails = 0;
 }
 
 static void closed_as_before(const char *name, struct rig *r)
@@ -184,10 +193,28 @@ int main(void)
 	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
 	CHECK(opens == 0 && bringups == 0, "a device with no running netdev is brought up");
 
+	name = "main down, monitor vif up, the open fails";
+	rig_init(&r, 1, false, true, false);
+	open_fails = 1;
+	CHECK(rtw_resume_process_normal(&r.a[0]) != _SUCCESS, "a resume whose open failed says it succeeded");
+	CHECK(r.dv.drv_dbg.dbg_resume_error_cnt == 1, "the failed resume is not counted");
+	CHECK(r.a[0].netif_up == _FALSE, "netif_up says up on an interface the kernel has down and the open failed for");
+	CHECK(r.a[0].net_closed == _TRUE, "net_closed is not what it was before the suspend");
+	CHECK(!r.a[0].bup, "the adapter is loaded after a failed open");
+	CHECK(!r.nd[0].carrier && !r.nd[0].queue_on, "its carrier or queue came on");
+	CHECK(roams == 0, "the interfaces' resume step ran after a failed open");
+
+	name = "main up, the open fails";
+	rig_init(&r, 1, true, false, false);
+	open_fails = 1;
+	CHECK(rtw_resume_process_normal(&r.a[0]) != _SUCCESS, "a resume whose open failed says it succeeded");
+	CHECK(r.a[0].netif_up == _TRUE && r.a[0].net_closed == _FALSE, "the marks of a running interface changed");
+	CHECK(roams == 0, "the interfaces' resume step ran after a failed open");
+
 	if (fails) {
 		printf("resume-down: %d checks FAILED\n", fails);
 		return 1;
 	}
-	printf("resume-down: 6 cases passed\n");
+	printf("resume-down: 8 cases passed\n");
 	return 0;
 }

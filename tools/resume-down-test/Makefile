@@ -11,7 +11,9 @@
 #                       the interface is down and its monitor vif (or another
 #                       interface of the device) runs: the bring-up runs and
 #                       the interface's marks are what they were before the
-#                       suspend; under ASan and UBSan
+#                       suspend; the open fails: an interface that is down
+#                       is left marked closed, one that runs as the open left
+#                       it; under ASan and UBSan
 #
 CC ?= cc
 OSDEP ?= ../../os_dep/linux
