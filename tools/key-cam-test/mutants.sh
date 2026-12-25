@@ -7,13 +7,35 @@
 # that no longer matches the source is an error too.
 #
 # Each entry: name | file | perl substitution applied to the whole file.
+#
+# MUTANT_ONLY=<text>: only the mutants whose name holds it.
+# MUTANT_JOBS=<n>: n mutants' passes at once (default 1), each in a scratch
+#   copy of its own (<scratch>/<number>/t and <scratch>/<number>/src, gone
+#   once its verdict is taken). The verdicts are taken here, one
+#   at a time and in the order of the list, as each pass ends: the report is
+#   the same for every n, and what a pass printed itself (perl, cp) comes just
+#   before its verdict. A gate sets n to the CPUs it holds, about 1 GiB each:
+#   "MUTANT_JOBS=6 make mutants".
+# A pass that ends with no result (its process killed, a scratch copy that
+# could not be made) is ABORTED by its name. When the shared time limit
+# (MV_LIMIT seconds with no verdict, lib/mutant-verdict.sh) ends the oldest
+# pass, the passes it ended beside it are run again: only the pass the limit
+# was waiting for is judged as after it, as the serial runner judged it.
 set -u
 cd "$(dirname "$0")" || exit 2
 drv=${DRV:-../..}
+only=${MUTANT_ONLY:-}
+jobs=${MUTANT_JOBS:-1}
+case $jobs in
+'' | 0* | *[!0-9]*)
+	echo "MUTANT_JOBS is not a positive number: $jobs"
+	exit 2
+	;;
+esac
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
-trap 'exit 130' HUP INT TERM
+trap 'stop; exit 130' HUP INT TERM
 # a kill counts only with a failure line the harness prints: main.c:22,
 # mi_test.c:29 (FAIL <file>:<line>: ); cam_writers.awk:223-258 ("cam writers:
 # "); wep_sites.awk:174-210 ("wiring: ")
@@ -23,40 +45,59 @@ MV_FAIL='^FAIL [^ :]+:[0-9]+: |^cam writers: |^wiring: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init
-only=${MUTANT_ONLY:-}
+mkdir "$tmp/list" || exit 2
 
+# scratch <dir>: <dir>/t, the tool's files, and <dir>/src, the driver's
+# source, made afresh
 scratch() {
-	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src" || exit 2
-	cp Makefile main.c cam_shim.h mi_test.c mi_shim.h wep_sites.awk cam_writers.awk "$tmp/t/" || exit 2
+	rm -rf "$1" && mkdir -p "$1/t" "$1/src" || exit 2
+	cp Makefile main.c cam_shim.h mi_test.c mi_shim.h wep_sites.awk cam_writers.awk "$1/t/" || exit 2
 	for d in core hal os_dep platform include; do
-		cp -R "$drv/$d" "$tmp/src/" || exit 2
+		cp -R "$drv/$d" "$1/src/" || exit 2
 	done
 }
+# passes <dir>: make check on the copy in <dir>, its output in <dir>/run.log
 passes() {
-	make -s -C "$tmp/t" SRC=../src INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux check >"$tmp/run.log" 2>&1
+	make -s -C "$1/t" SRC=../src INC=../src/include CORE=../src/core OSDEP=../src/os_dep/linux check >"$1/run.log" 2>&1
+}
+
+# stop: every pass still running ends (each process under this shell but the
+# time limit's watchdog), before the scratch directory goes
+stop() {
+	trap '' HUP INT TERM
+	kill -s TERM $(ps -A -o pid= -o ppid= | awk -v top="$$" -v self="${mv_wd:-}" '
+		{ parent[$1] = $2 }
+		END {
+			for (p in parent) {
+				q = p
+				for (n = 0; n < 4096 && q != self && (q in parent) && parent[q] != q; n++) {
+					q = parent[q]
+					if (q == top) { print p; break }
+				}
+			}
+		}') 2>/dev/null
+	wait
 }
 
 # The scratch copy must pass before anything is taken out of it.
-scratch
-if ! passes; then
-	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+scratch "$tmp/0"
+if ! passes "$tmp/0"; then
+	echo "the scratch copy fails with nothing taken out (see $tmp/0/run.log)"
 	exit 2
 fi
+rm -rf "$tmp/0"
 
+# mutant <name> <file> <substitution>: one more mutant on the list (when its
+# name holds MUTANT_ONLY), $tmp/list/<number>: its name, its file, the rest
+# its substitution
+n=0
 mutant() {
-	name=$1 file=$2 subst=$3
-	case $name in *"$only"*) ;; *) return ;; esac
-	scratch
-	perl -0pi -e "$subst" "$tmp/src/$file"
-	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		mv_abort "$name" "STALE: the pattern does not match $file"
-		return
-	fi
-	passes
-	rc=$?
-	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
+	case $1 in *"$only"*) ;; *) return ;; esac
+	n=$((n + 1))
+	printf '%s\n%s\n%s\n' "$1" "$2" "$3" > "$tmp/list/$n" || exit 2
 }
 
+# the list (selftest.sh puts a list of its own between this line and its end)
 M=core/rtw_mlme.c
 E=core/rtw_mlme_ext.c
 U=core/rtw_wlan_util.c
@@ -285,5 +326,112 @@ mutant "id table: rtw_release_macid() keeps the id in use" $U \
 	's/(\tif \(!ifbmp\) \{ \/\* only used by self \*\/\n)\t\trtw_macid_map_clr\(&macid_ctl->used, psta->cmn\.mac_id\);\n/$1/'
 mutant "id table: rtw_release_macid() goes on for the entry of the device's own address" $U \
 	's/(void rtw_release_macid\((?:.*\n)*?)\tif \(_rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\tgoto exit;\n/$1/'
-rm -rf "$tmp"
-mv_summary
+# the end of the list
+
+# pass <number> <copy>: the mutant's pass (in a process of its own) in the
+# scratch copy <copy>; its result in <copy>.rc: "stale", or the exit of make
+# check
+pass() {
+	trap - EXIT HUP INT TERM
+	{ IFS= read -r name; IFS= read -r file; } < "$tmp/list/$1" || exit 2
+	subst=$(sed 1,2d "$tmp/list/$1") || exit 2
+	scratch "$2"
+	perl -0pi -e "$subst" "$2/src/$file"
+	if cmp -s "$drv/$file" "$2/src/$file"; then
+		echo stale > "$2.rc.new"
+	else
+		passes "$2"
+		echo "$?" > "$2.rc.new"
+	fi && mv "$2.rc.new" "$2.rc"
+}
+
+# launch <number> [<suffix>]: the mutant's pass in the background, in a
+# scratch copy of its own, $tmp/<number><suffix> (a pass run again takes a
+# suffix: the copy of the pass before it may not be gone yet); what the pass
+# prints itself in <copy>.out, its pid in pid_<number>, its copy in
+# dir_<number>
+launch() {
+	w=$tmp/$1${2:-}
+	pass "$1" "$w" > "$w.out" 2>&1 < /dev/null &
+	eval "pid_$1=\$! dir_$1=\$w"
+}
+
+# reap <number>: wait for the mutant's pass (once), its exit in jrc
+reap() {
+	eval "p=\$pid_$1"
+	jrc=0
+	if [ -n "$p" ]; then
+		wait "$p"
+		jrc=$?
+		eval "pid_$1= jrc_$1=\$jrc"
+	else
+		eval "jrc=\$jrc_$1"
+	fi
+}
+
+# judge <number>: wait for the mutant's pass, print what it printed, then its
+# verdict; its copy goes (the verdict keeps its log)
+judge() {
+	reap "$1"
+	# the time limit ended this pass (the watchdog's note, which the verdict
+	# below takes): the passes it ended beside it are run again
+	if [ -f "$mv_logs/.timedout" ]; then
+		timed=1
+		k=$1
+		while [ "$k" -lt "$i" ]; do
+			k=$((k + 1))
+			reap "$k"
+			eval "r=\$(cat \"\$dir_$k.rc\" 2>/dev/null)"
+			# no result, or a make ended by a signal
+			case $r in
+			stale | [0-9] | [0-9][0-9] | 1[01][0-9] | 12[0-8]) ;;
+			*)
+				again=$((again + 1))
+				launch "$k" "r$again" ;;
+			esac
+		done
+	else
+		timed=
+	fi
+	{ IFS= read -r name; IFS= read -r file; } < "$tmp/list/$1"
+	eval "w=\$dir_$1"
+	[ -s "$w.out" ] && cat "$w.out"
+	if [ -f "$w.rc" ]; then
+		rc=$(cat "$w.rc")
+		if [ "$rc" = stale ]; then
+			mv_abort "$name" "STALE: the pattern does not match $file"
+		else
+			mv_judge "$name" "$rc" "$w/run.log" "$w/build.log"
+		fi
+	elif [ -n "$timed" ]; then
+		# as the serial runner: its make ended by the time limit
+		mv_judge "$name" "$jrc" "$w/run.log" "$w/build.log"
+	else
+		mv_abort "$name" "no result: its pass ended with exit $jrc" "$w.out"
+	fi
+	rm -rf "$w" "$w.rc" "$w.out"
+}
+
+# n passes at most at once, judged in the order of the list: the next starts
+# as soon as the oldest is judged
+i=0 again=0
+while [ "$i" -lt "$n" ] && [ "$i" -lt "$jobs" ]; do
+	i=$((i + 1))
+	launch "$i"
+done
+j=0
+while [ "$j" -lt "$n" ]; do
+	j=$((j + 1))
+	judge "$j"
+	if [ "$i" -lt "$n" ]; then
+		i=$((i + 1))
+		launch "$i"
+	fi
+done
+# every mutant has its verdict (the shared library counts them)
+lost=0
+if [ "$mv_total" != "$n" ]; then
+	echo "$mv_total verdicts for $n mutants"
+	lost=1
+fi
+mv_summary && [ "$lost" = 0 ]

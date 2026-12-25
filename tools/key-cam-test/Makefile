@@ -36,6 +36,11 @@
 #                       no kernel warning, and says so at most once per 5 s
 #   make mutants       undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
+#                       (MUTANT_ONLY=<text> narrows them to the names that
+#                       hold it, MUTANT_JOBS=<n> runs n at once, each in a
+#                       copy of its own), after the runner's own tests
+#   make selftest      the runner's own tests (selftest.sh): mutants.sh on a
+#                       small tree of its own
 #
 CC ?= cc
 export LC_ALL := C
@@ -55,7 +60,7 @@ CFLAGS := -std=gnu11 -fgnu89-inline -O1 -g -fno-omit-frame-pointer -fno-inline $
 OUT := key_cam_test
 MI_OUT := key_cam_mi_test
 
-.PHONY: check wiring mutants clean
+.PHONY: check wiring mutants selftest clean
 
 check: $(OUT) $(MI_OUT) wiring
 	./$(OUT)
@@ -160,8 +165,11 @@ mi_extract.h: cam_extract.h $(CORE)/rtw_wlan_util.c $(CORE)/rtw_ap.c $(CORE)/rtw
 		re=; \
 	done
 
-mutants:
+mutants: selftest
 	sh ./mutants.sh
+
+selftest:
+	sh ./selftest.sh
 
 clean:
 	rm -rf $(OUT) $(MI_OUT) cam_defs.h cam_extract.h mi_extract.h *.dSYM mutant.tmp
