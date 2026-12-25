@@ -32,8 +32,8 @@ CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
 # iface.send_frame's tool re-pinned them.
-ANTHROPIC_SHA256 = '4f876900151e4674d16c245a1e5d48a04ec46e1e8571d8d6528aa18b58c70f3f'
-OPENAI_SHA256 = '6c19e0e2cf79de0bf917e8256f3a1f39897e799b40ce2d261a848d2362b09829'
+ANTHROPIC_SHA256 = '9c3428928f20343faed67b2a8f8141b1bef081253efd0c8a5d968cce90d00a24'
+OPENAI_SHA256 = '22855dea56d160df4ef4c69b44c8982b4d83449bbcc64d56709743a7b013f0a0'
 
 
 class Stub(object):

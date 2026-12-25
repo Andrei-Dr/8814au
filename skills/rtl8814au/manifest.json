@@ -45,8 +45,8 @@
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
-      "version": "d6e41620afa30bc2"
+      "updated_at": "2026-12-25T08:37:18Z",
+      "version": "6098c14279ed354b"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -105,8 +105,8 @@
       "version": "0cb0b20dafa72b25"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
-      "version": "00cb6c04997b07cc"
+      "updated_at": "2026-12-25T08:37:18Z",
+      "version": "832e827a7ce62eab"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
@@ -173,8 +173,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
-      "version": "3ebf8ebef6bac5f2"
+      "updated_at": "2026-12-25T08:37:18Z",
+      "version": "2e215c2819387dfc"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -245,8 +245,8 @@
       "version": "bf3250c735849a96"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
-      "version": "530a8bef3503af0c"
+      "updated_at": "2026-12-25T08:37:18Z",
+      "version": "a71eee3818f470e0"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -662,5 +662,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "6811eb765fedd221"
+  "version": "5da93495c1d82495"
 }
