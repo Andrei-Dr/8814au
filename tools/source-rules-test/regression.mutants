@@ -4247,7 +4247,7 @@ perl s/(\t\tret = -EFAULT;\n\t\t)goto cancel_ps_deny;/${1}goto exit;/
 
 mutant regression 2326 (p2p-ie-setters.rules): a failed send returns at once, past the free of the copy
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(\n)(\t\/\* every try ran or never will)/$1\tif (tx_ret != _SUCCESS)\n\t\treturn ret;\n$2/
+perl s/(\n)(\t\/\*\n\t \* every try ran or never will)/$1\tif (tx_ret != _SUCCESS)\n\t\treturn ret;\n$2/
 
 mutant regression 1640 (ap-coex.rules): the association of a coexistence report's sender is asked outside the entry's lock, where its leave may already have read its marks
 file core/rtw_ap.c
