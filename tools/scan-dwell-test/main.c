@@ -90,11 +90,29 @@ static void test_unrun(void)
 		CHECK(rtw_scan_unrun_aborted(0, (u16)ms) == 1 && rtw_scan_unrun_aborted(1, (u16)ms) == 1);
 }
 
+/*
+ * The antenna-diversity baseline pass of a survey: half the survey's own
+ * time on a channel, and the whole of a dwell the request named.
+ */
+static void test_baseline(void)
+{
+	unsigned ms;
+
+	CHECK(rtw_scan_bl_ms(100, 0) == 50);
+	CHECK(rtw_scan_bl_ms(101, 0) == 50);
+	CHECK(rtw_scan_bl_ms(1, 0) == 0);
+	CHECK(rtw_scan_bl_ms(103, 103) == 103);
+	CHECK(rtw_scan_bl_ms(1, 1) == 1);
+	for (ms = 1; ms <= 0xffff; ms++)
+		CHECK(rtw_scan_bl_ms((u16)ms, (u16)ms) == ms && rtw_scan_bl_ms((u16)ms, 0) == ms / 2);
+}
+
 int main(void)
 {
 	test_fixed();
 	test_every_tu();
 	test_unrun();
+	test_baseline();
 	if (t_failures) {
 		fprintf(stderr, "scan-dwell-test: %lu of %lu checks FAILED\n", t_failures, t_checks);
 		return 1;

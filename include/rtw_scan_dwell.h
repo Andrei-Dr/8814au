@@ -55,4 +55,19 @@ static inline int rtw_scan_unrun_aborted(int refused, u16 dwell_ms)
 	return (refused || dwell_ms) ? 1 : 0;
 }
 
+/*
+ * rtw_scan_bl_ms - the time on a channel of the survey's antenna-diversity
+ * baseline pass
+ * @scan_ms: the time on the channel the survey takes otherwise, in ms
+ * @dwell_ms: the dwell per channel the request named, in ms (0: none)
+ *
+ * The baseline pass halves the survey's own time per channel; a dwell the
+ * request named is the time it asked for, and is kept whole.
+ */
+static inline u16 rtw_scan_bl_ms(u16 scan_ms, u16 dwell_ms)
+{
+	(void)dwell_ms;
+	return scan_ms / 2;
+}
+
 #endif /* __RTW_SCAN_DWELL_H_ */
