@@ -646,64 +646,72 @@ static void case_expiry_after_free(void)
 }
 
 /*
- * The same, with the slot handed to a new station, associated, before the
- * delete loop: fails today as the expiry taking the new station off the
- * list and deleting it, a station that did nothing to expire.
+ * The same, with new stations drawn from the pool and associated while the
+ * expiry runs, right after the free. Every timer of the driver runs its
+ * callback in a read section (timer_hdl()), and a free's slot goes back to
+ * the pool only one grace period after its first half (rtw_sta_reap_work()):
+ * no draw hands the freed slot out while the expiry runs, so the offsets it
+ * kept name no new station, and it deletes none. Once the section has
+ * closed and the grace period passed, the slot comes back.
  */
-/* the number of the station the freed slot went to */
-static int reuse_n;
+/* the number of the last station drawn under the expiry */
+static int drawn_n;
 
-static void hook_retire_and_reuse(void)
+static void hook_retire_and_draw(void)
 {
-	struct sta_info *slot = hook_sta, *got[NUM_STA + 8];
-	int n, k = 0;
+	struct sta_info *slot = hook_sta;
+	int n;
 
 	hook_retire();
 	shim_ctx_now = CTX_CMD;
-	sta_life_reap_pending(ad);
 	for (n = 2; n < NUM_STA + 8; n++) {
 		u32 s;
 		struct sta_info *p = sta_new(n, &s);
 
 		if (!p)
 			break;
-		if (p == slot) {
-			p->state |= _FW_LINKED;
-			rtw_list_insert_tail(&p->asoc_list, &ad->stapriv.asoc_list);
-			ad->stapriv.asoc_list_cnt++;
-			reuse_n = n;
-			break;
-		}
-		got[k++] = p;
+		if (p == slot)
+			FAIL("the freed slot was handed out while the expiry ran");
+		p->state |= _FW_LINKED;
+		rtw_list_insert_tail(&p->asoc_list, &ad->stapriv.asoc_list);
+		ad->stapriv.asoc_list_cnt++;
+		drawn_n = n;
 	}
-	if (reuse_n != n)
-		FAIL("the freed slot was not handed out again");
-	while (k--)
-		rtw_free_stainfo_session(ad, got[k], got[k]->session);
-	sta_life_reap_pending(ad);
 	shim_ctx_now = CTX_TIMER;
 }
 
 static void case_expiry_after_reuse(void)
 {
 	u32 session;
-	struct sta_info *psta = expiry_quiet_station(&session);
+	struct sta_info *psta = expiry_quiet_station(&session), *p;
 	int n;
 
 	shim_ctx_now = CTX_TIMER;
 	arm_retire(&ad->stapriv.asoc_list_lock, CTX_CMD, psta, session);
-	enter_hook = hook_retire_and_reuse;
+	enter_hook = hook_retire_and_draw;
 	enter_hook_skip = 1;
+	/* the read section timer_hdl() holds around every timer's callback */
+	shim_section_enter(CTX_TIMER);
 	expire_timeout_chk(ad);
+	shim_section_exit(CTX_TIMER);
 	shim_ctx_now = CTX_PROC;
-	n = reuse_n;
-	if (n) {
+	if (drawn_n < 2)
+		FAIL("no station was drawn from the pool while the expiry ran");
+	if (shim_del_events)
+		FAIL("the expiry deleted a station it did not find quiet");
+	for (n = 2; n <= drawn_n; n++) {
 		struct sta_info *next = rtw_get_stainfo(&ad->stapriv, sta_addr[n]);
 
-		if (shim_del_events && !memcmp(shim_del_addr, sta_addr[n], ETH_ALEN))
-			FAIL("the expiry deleted the slot's next station");
-		else if (!next || rtw_is_list_empty(&next->asoc_list))
-			FAIL("the expiry took the slot's next station off the association list");
+		if (!next || rtw_is_list_empty(&next->asoc_list))
+			FAIL("the expiry took a station drawn under it off the association list");
+	}
+	sta_life_reap_pending(ad);
+	if (drawn_n + 1 < NUM_STA + 8) {
+		u32 s;
+
+		p = sta_new(drawn_n + 1, &s);
+		if (p != psta)
+			FAIL("the freed slot did not come back once the expiry was done");
 	}
 	rtw_free_all_stainfo(ad);
 	sta_life_reap_pending(ad);
@@ -1300,7 +1308,7 @@ static const struct sta_case cases[] = {
 	{ "phydm's row set after the free", case_hal_row_set_after_free, NULL, NULL },
 	{ "frees while the command thread is busy", case_frees_while_thread_busy, NULL, NULL },
 	{ "the expiry's teardown by offset after the free", case_expiry_after_free, NULL, NULL },
-	{ "the expiry's teardown by offset after the slot is handed out", case_expiry_after_reuse, "the expiry", NULL },
+	{ "the expiry's teardown by offset with stations drawn from the pool under it", case_expiry_after_reuse, NULL, NULL },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
 	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },
