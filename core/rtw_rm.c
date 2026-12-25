@@ -409,7 +409,11 @@ int rm_sitesurvey(struct rm_obj *prm)
 	parm.ch_num = meas_ch_num;
 	parm.igi = 0;
 	parm.token = prm->rmid;
-	parm.duration = prm->q.meas_dur;
+	/*
+	 * the request's duration is a peer's: it goes to the scan's timeout
+	 * estimate, never into parm.duration, the channel timer's dwell
+	 */
+	parm.meas_duration = prm->q.meas_dur;
 	/* parm.bw = BW_20M; */
 
 	rtw_sitesurvey_cmd(prm->psta->padapter, &parm);

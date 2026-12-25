@@ -6420,3 +6420,15 @@ perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn
 mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
 file core/rtw_cmd.c
 perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
+
+mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
+file core/rtw_rm.c
+perl s/\tparm\.meas_duration = prm->q\.meas_dur;/\tparm.duration = prm->q.meas_dur;/
+
+mutant regression 3422 (scan-dwell.rules): the survey's state takes a measurement's duration where its request names no dwell
+file core/rtw_mlme_ext.c
+perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->duration : parm->meas_duration;/
+
+mutant regression 3423 (scan-dwell.rules): the scan's timeout estimate loses the duration of a measurement request
+file core/rtw_cmd.c
+perl s/pparm->duration \? pparm->duration : pparm->meas_duration\)/pparm->duration)/
