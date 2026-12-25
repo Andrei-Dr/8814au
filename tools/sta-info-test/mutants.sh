@@ -401,4 +401,16 @@ mutant "MIMO type: 3T4R falls back" $N \
 mutant "MIMO type: four transmit streams are 4T4R whatever the receive side" $N \
 	's/tx_nss == 4 && rx_nss == 4/tx_nss == 4/'
 
+R=rtw_tx_rate_info.h
+mutant "RX rate: an entry no frame was kept for reports CCK 1M" $R \
+	's/return \(u16\)\(\(\(bw \+ 1\) << 8\) \| rate\);/return (u16)((bw << 8) | rate);/;s/u8 bw = \(u8\)\(\(w >> 8\) - 1\);/u8 bw = (u8)(w >> 8);/'
+mutant "RX rate: the width is read one too wide" $R \
+	's/u8 bw = \(u8\)\(\(w >> 8\) - 1\);/u8 bw = (u8)(w >> 8);/'
+mutant "RX rate: a width that is not known decodes" $R \
+	's/if \(code > RTW_TXR_CODE_LAST \|\| bw > RTW_TXR_BW_80_80\)\n\t\treturn false;\n\treturn rtw_tx_rate_decode\(code, bw, bw, out\);/if (code > RTW_TXR_CODE_LAST)\n\t\treturn false;\n\treturn rtw_tx_rate_decode(code, bw, bw, out);/'
+mutant "RX rate: bit 7 of the rate is taken into the code" $R \
+	's/u8 code = w & RTW_TXR_CODE_MASK;/u8 code = w \& 0xff;/'
+mutant "RX rate: the kept word loses the rate" $R \
+	's/return \(u16\)\(\(\(bw \+ 1\) << 8\) \| rate\);/return (u16)((bw + 1) << 8);/'
+
 mv_summary

@@ -6420,3 +6420,15 @@ perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn
 mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
 file core/rtw_cmd.c
 perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
+
+mutant regression 3461 (station-dump.rules): the receive path tests each frame a second time for the pair the station dump reads
+file core/rtw_recv.c
+perl s/\t\telse \{\n\t\t\tpsta->curr_rx_rate = pattrib->data_rate;\n(\t\t\tWRITE_ONCE\(psta->rx_rate_bw, [^\n]*\n)\t\t\}\n\t\}\n/\t\telse\n\t\t\tpsta->curr_rx_rate = pattrib->data_rate;\n\t}\n\tif (psta && IsFrameTypeData(wlanhdr) && !is_ra_bmc)\n$1/
+
+mutant regression 3462 (station-dump.rules): the pair is kept before the phy status gave the width: every dump leaves the rate out
+file core/rtw_recv.c
+perl s/(\tpkt_info\.data_rate = pattrib->data_rate;\n.*?)(\tif \(psta && IsFrameTypeData\(wlanhdr\)\) \{\n.*?\n\t\}\n)/$2$1/s
+
+mutant regression 3463 (station-dump.rules): the receive path works the rate out per frame again
+file core/rtw_recv.c
+perl s/WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_raw\(pattrib->data_rate, pattrib->bw\)\);/WRITE_ONCE(psta->rx_rate_bw, (pattrib->data_rate & RTW_TXR_CODE_MASK) > RTW_TXR_CODE_LAST ? 0 : rtw_rx_rate_raw(pattrib->data_rate, pattrib->bw));/

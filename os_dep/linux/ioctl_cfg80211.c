@@ -3067,9 +3067,10 @@ static void rtw_cfg80211_fill_tx_rate(_adapter *padapter, struct sta_info *psta,
 
 /*
  * The rate of the last unicast data frame from this station, at the width
- * its phy status gave (rtw_rx_rate_pack()). The chip's receive status
- * names no guard interval: the rate is reported with the long one. Left
- * out while no such frame came, or the last one had no phy status.
+ * its phy status gave, worked out here from the pair the receive path kept
+ * as it came (rtw_rx_rate_raw()). The chip's receive status names no guard
+ * interval: the rate is reported with the long one. Left out while no such
+ * frame came, or the last one had no phy status or no rate this decodes.
  */
 static void rtw_cfg80211_fill_rx_rate(struct sta_info *psta, struct station_info *sinfo)
 {
