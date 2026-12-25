@@ -1478,7 +1478,7 @@ mutant "station count: the station dump reports the MPDUs that arrived" ioctl_cf
 mutant "station count: a reset leaves the count to the memset an increment can undo" hal_com.c \
 	's/\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n//'
 mutant "station count: a reset clears the count ahead of the memset" hal_com.c \
-	's/(\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);\n)((?:\t[\/ ]\*.*\n)+)(\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n)/$3$1$2/'
+	's/(\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);\n\tsta->sta_stats\.connected_at = get_jiffies_64\(\);\n)((?:\t[\/ ]\*.*\n)+)(\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n)/$3$1$2/'
 # a holder's release and the tasklet's walk against the hold bit (make wiring)
 mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
 	's/\tsmp_mb__after_atomic\(\);\n((?:\t[\/ ]\*[^\n]*\n)*\twake_up\(&precvpriv->rx_walk_wq\);\n\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
