@@ -2,11 +2,11 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """iface.send_frame: every case here is a dry run, so no case sends a frame on any adapter. A dry run on the
 adapter's interface made a station (its type and link are put back) names the one NL80211_CMD_FRAME it would send,
-the frame as given; the op refuses a frame shorter than cfg80211 takes and one that is not a management frame
+the frame as given, and a frequency of the adapter other than the interface's as given; the op refuses a frame shorter than cfg80211 takes and one that is not a management frame
 (invalid_argument), a wait where the wiphy does not advertise off-channel transmit (unsupported), and the
 interface in monitor mode (wrong_state, the hint names monitor.inject), each with nothing sent. The frame is an
 opaque placeholder: its first two octets name a management subtype, the rest is filler."""
-from ._setup import monitor, station
+from ._setup import a_freq, monitor, station
 
 OP = 'iface.send_frame'
 FRAME = 'd000' + 'ee' * 30
@@ -42,6 +42,24 @@ def case_a_dry_run_names_the_frame_as_given(ctx):
     ctx.expect(attrs.get('NL80211_ATTR_FRAME') == FRAME, 'the frame would go out other than given: %r' % attrs)
     ctx.expect(not set(attrs) & {'NL80211_ATTR_OFFCHANNEL_TX_OK', 'NL80211_ATTR_DURATION',
                                  'NL80211_ATTR_DONT_WAIT_FOR_ACK'}, 'a flag the call did not ask for: %r' % attrs)
+
+
+def case_a_frequency_other_than_the_interfaces_is_named_as_given(ctx):
+    """A channel of the adapter other than the interface's own (both read live): the dry run names it
+    (WIPHY_FREQ) and asks for no wait; the op refuses no frequency the adapter lists as enabled, and where the
+    wiphy does not advertise off-channel transmit (this driver) the frequency goes alone, for the kernel and the
+    driver to answer."""
+    _station(ctx)
+    own = ctx.result('iface.info', {'ifname': ctx.ifname}).get('freq')
+    _, freq = a_freq(ctx, avoid=(own,))
+    env = _dry(ctx, {'freq': freq})
+    sends = env.get('would_send') or []
+    ctx.expect(len(sends) == 1, 'would_send %r' % sends)
+    attrs = sends[0].get('attrs') or {}
+    ctx.expect(attrs.get('NL80211_ATTR_WIPHY_FREQ') == freq, 'the frequency would go out other than given: %r'
+               % attrs)
+    ctx.expect(not set(attrs) & {'NL80211_ATTR_DURATION', 'NL80211_ATTR_DONT_WAIT_FOR_ACK'},
+               'a flag the call did not ask for: %r' % attrs)
 
 
 def case_a_frame_shorter_than_cfg80211_takes_is_refused(ctx):

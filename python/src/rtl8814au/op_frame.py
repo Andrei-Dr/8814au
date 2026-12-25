@@ -3,9 +3,11 @@
 """iface.send_frame: one caller-supplied management frame through cfg80211's own transmit path
 (NL80211_CMD_FRAME), and the TX status cfg80211 reports for it.
 
-The op checks the request against the live wiphy and interface only (the TX frame types the wiphy lists for the
-interface's type, cfg80211's length floor, the frequency, the wiphy's off-channel flag for off-channel transmit
-and for a wait, the wait's maximum); it reads no frame byte past the first two and changes none. The status
+The op refuses before sending only what the kernel itself refuses from the live wiphy and interface (the TX frame
+types the wiphy lists for the interface's type, cfg80211's length floor, the frequency, the wiphy's off-channel
+flag for a wait, the wait's maximum); it reads no frame byte past the first two and changes none. A frequency
+other than the interface's goes out with OFFCHANNEL_TX_OK where the wiphy advertises off-channel transmit, and
+with the frequency alone where it does not: the driver's answer comes back. The status
 event is multicast on nl80211's mlme group, so the op's own socket joins it before the frame is sent: the
 driver can report the status before the reply naming the cookie arrives."""
 import errno
@@ -66,8 +68,10 @@ def _check_types(ctx, ifname, i, kind, wiphy):
 
 
 def _check_channel(ctx, i, freq, wait_ms, wiphy):
-    """The frequency against the adapter's channels and the interface's own, and off-channel transmit and the
-    wait against the wiphy's flag and maximum: (attrs, freq_mhz, off_channel)."""
+    """The frequency against the adapter's channels, and the wait against the wiphy's off-channel flag and maximum:
+    (attrs, freq_mhz, off_channel). OFFCHANNEL_TX_OK goes with a frequency other than the interface's only where the
+    wiphy advertises it (nl80211_tx_mgmt refuses the flag elsewhere); without it the frequency alone goes to the
+    driver, as nl80211_tx_mgmt passes it on with no off-channel test."""
     on = i['attrs'].get('NL80211_ATTR_WIPHY_FREQ')
     if freq is not None:
         chans = dict((f, c) for b in ctx.live.channels(i['wiphy']).values() for f, c in b['freqs'].items())
@@ -80,13 +84,11 @@ def _check_channel(ctx, i, freq, wait_ms, wiphy):
             raise _refused('invalid_argument', '%d MHz is disabled under the regulatory domain in force' % freq, hint)
     else:
         freq = on
-    off = freq is not None and on is not None and freq != on
     flag = bool(wiphy.get('NL80211_ATTR_OFFCHANNEL_TX_OK'))
-    if (off or wait_ms is not None) and not flag:
-        what = 'off-channel transmit (%d MHz, the interface is on %d MHz)' % (freq, on) if off else 'a wait (wait_ms)'
+    off = flag and freq is not None and on is not None and freq != on
+    if wait_ms is not None and not flag:
         raise _refused('unsupported', 'this adapter\'s wiphy does not advertise NL80211_ATTR_OFFCHANNEL_TX_OK, so '
-                       'cfg80211 refuses %s' % what,
-                       hint='send on the interface\'s own channel: omit freq%s' % (' and wait_ms' if wait_ms else ''))
+                       'cfg80211 refuses a wait (wait_ms)', hint='omit wait_ms')
     most = wiphy.get('NL80211_ATTR_MAX_REMAIN_ON_CHANNEL_DURATION')
     if wait_ms is not None and most is not None and wait_ms > most:
         raise _refused('invalid_argument', 'a wait of %d ms, and this adapter\'s wiphy waits at most %d '

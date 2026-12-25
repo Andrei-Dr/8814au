@@ -56,7 +56,9 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   bus, its write failed, or no completion came within 500 ms (it may still go out). The build with
   `CONFIG_XMIT_ACK` keeps its wait for the ACK. The driver has no off-channel transmit (its wiphy does not
   advertise `NL80211_ATTR_OFFCHANNEL_TX_OK`), so cfg80211 refuses a request for off-channel transmit and one for a
-  wait on the channel after the frame (`NL80211_ATTR_DURATION`), and the SDK refuses both before sending.
+  wait on the channel after the frame (`NL80211_ATTR_DURATION`), and the SDK refuses a wait before sending; a
+  frequency other than the interface's goes to the driver without the off-channel flag, as cfg80211 passes it on,
+  and the driver's answer comes back.
 - The adapter cannot wake the host. `iw phy` lists Wake-on-WLAN "wake up on anything" and
   `iw phy <phy> wowlan enable any` is taken (so is NetworkManager's `wake-on-wlan`), but that entry is a stub: the
   default build has no WoWLAN (`CONFIG_WOWLAN` is unsupported) and no suspend op. With it enabled, cfg80211 skips

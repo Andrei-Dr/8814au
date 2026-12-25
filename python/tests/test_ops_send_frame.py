@@ -4,8 +4,9 @@
 socket of the op's own, joined to nl80211's mlme group before the frame is sent, then the wait for that frame's
 TX status event, matched by cookie and interface, within the call's timeout; the socket is closed on every path.
 Refusals before anything is sent, each read from the live wiphy and interface: the wiphy's TX frame types for the
-interface's type, a frame too short for cfg80211, a frequency the adapter lacks or has disabled, off-channel and
-a wait without the wiphy's off-channel flag, a wait past its maximum, a down interface. Every frame here is
+interface's type, a frame too short for cfg80211, a frequency the adapter lacks or has disabled, a wait without
+the wiphy's off-channel flag, a wait past its maximum, a down interface. Another frequency without the flag is
+sent with the frequency alone, as nl80211 passes it to the driver. Every frame here is
 OPAQUE: its first two octets select a management subtype the modeled wiphy lists, the rest is filler."""
 import errno
 
@@ -145,9 +146,22 @@ def test_a_frequency_the_adapter_lacks_or_has_disabled_is_refused():
     refused(*run({'freq': 2484}, fake.synthetic_channels(station())), 'invalid_argument')
 
 
-def test_off_channel_needs_the_wiphys_off_channel_flag():
-    e = refused(*run({'freq': 5180}, station(freq=2437)), 'unsupported')
-    assert 'OFFCHANNEL_TX_OK' in e['message'], e
+def test_another_frequency_without_the_wiphys_off_channel_flag_goes_out_with_the_frequency_alone():
+    # nl80211_tx_mgmt hands WIPHY_FREQ to the driver with no off-channel test: what it answers comes back
+    env, t = run({'freq': 5180}, station(freq=2437))
+    assert env['ok'] is True, env
+    r = env['result']
+    assert (r['freq_mhz'], r['off_channel'], r['acked']) == (5180, False, True) and r['cookie'] is not None, env
+    a = frames_sent(t)[0]['attrs']
+    assert a['NL80211_ATTR_WIPHY_FREQ'] == 5180 and 'NL80211_ATTR_OFFCHANNEL_TX_OK' not in a, a
+    assert t.frame_txs[0].closed
+    env, t = run({'freq': 5180}, fake.with_frame_tx(station(freq=2437), 'einval'))
+    assert env['ok'] is False, env
+    assert (env['error']['code'], env['error']['errno']) == ('invalid_argument', errno.EINVAL), env
+    assert len(frames_sent(t)) == 1 and t.frame_txs[0].closed
+
+
+def test_another_frequency_on_a_wiphy_with_off_channel_transmit_asks_for_it():
     env, t = run({'freq': 5180}, station(freq=2437, offchannel=True))
     assert env['ok'] is True and env['result']['off_channel'] is True, env
     a = frames_sent(t)[0]['attrs']

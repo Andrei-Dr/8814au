@@ -46,6 +46,8 @@ FAKE_GAPS = {
     # test_the_send_frame_cases_pass_where_the_wiphy_lists_its_frame_types runs them where it does
     ('iface.send_frame', 'a_dry_run_names_the_frame_as_given'):
         'the default dump lists no TX frame types; nl80211_send_mgmt_stypes puts them for this driver',
+    ('iface.send_frame', 'a_frequency_other_than_the_interfaces_is_named_as_given'):
+        'the default dump lists no TX frame types; nl80211_send_mgmt_stypes puts them for this driver',
     ('iface.send_frame', 'the_interface_in_monitor_mode_is_refused_naming_monitor_inject'):
         'the default dump lists no TX frame types; nl80211_send_mgmt_stypes puts them for this driver',
 }
