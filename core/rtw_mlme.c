@@ -2254,6 +2254,17 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 			/* no step will run to end it: the request is answered here, once the lock is let go */
 			answer = _TRUE;
 			pmlmeext->scan_abort = _FALSE;
+#ifdef CONFIG_CONCURRENT_MODE
+		} else if (pmlmepriv->scanning_via_buddy_intf) {
+			/*
+			 * The request rides a buddy's survey: this interface has
+			 * no survey to read the flag or to end. Answered here, as
+			 * a wait that ran out always was; the buddy's end finds
+			 * no request of this interface then.
+			 */
+			answer = _TRUE;
+			pmlmeext->scan_abort = _FALSE;
+#endif
 		} else {
 			/*
 			 * Still under way: the caller is the command thread, which

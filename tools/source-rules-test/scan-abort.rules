@@ -21,8 +21,8 @@ in core/rtw_mlme.c _rtw_wait_scan_done
 order if \(_TRUE == abort\) \{ => pmlmeext->scan_abort = _TRUE; => rtw_msleep_os\(20\);
 count 1 pmlmeext->scan_abort = _TRUE;
 never pmlmeext->scan_abort = abort;
-count 2 pmlmeext->scan_abort = _FALSE;
-order if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _FALSE; => answer = _TRUE; => pmlmeext->scan_abort = _FALSE; => pmlmeext->scan_aborted = _TRUE; => rtw_indicate_scan_done\(adapter, _TRUE\);
+count 3 pmlmeext->scan_abort = _FALSE;
+order if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => pmlmeext->scan_abort = _FALSE; => answer = _TRUE; => pmlmeext->scan_abort = _FALSE; => answer = _TRUE; => pmlmeext->scan_abort = _FALSE; => pmlmeext->scan_aborted = _TRUE; => rtw_indicate_scan_done\(adapter, _TRUE\);
 
 # A survey is asked for and ended under pmlmepriv->lock, on other threads than
 # the abort's. The flag goes up under it and only against a survey that is under
@@ -41,6 +41,17 @@ in core/rtw_mlme.c _rtw_wait_scan_done
 count 2 _enter_critical_bh\(&pmlmepriv->lock, &irqL\);
 count 2 _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
 order while \(check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\) && rtw_get_passing_time_ms\(start\) <= timeout_ms\) \{ => _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(!check_fwstate\(pmlmepriv, _FW_UNDER_SURVEY\)\) \{ => \} else if \(pmlmeext->survey_seq != seq\) \{ => pmlmeext->scan_aborted = _TRUE; => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(answer\) => rtw_indicate_scan_done\(adapter, _TRUE\);
+
+# An interface whose request rides a buddy's survey is under survey with none
+# of its own: no step reads its flag and no end of its own answers its request.
+# An abort there answers when its wait runs out, as it always did, and leaves
+# neither the flag nor the stored answer up.
+rule an abort on an interface whose request rides a buddy's survey answers it when the wait runs out
+in core/rtw_mlme.c _rtw_wait_scan_done
+order \} else if \(RTW_CANNOT_RUN\(adapter\)\) \{ => \} else if \(pmlmepriv->scanning_via_buddy_intf\) \{ => pmlmeext->scan_aborted = _TRUE;
+count 2 answer = _TRUE;
+in core/rtw_mlme.c _rtw_wait_scan_done under CONFIG_CONCURRENT_MODE
+need \} else if \(pmlmepriv->scanning_via_buddy_intf\) \{
 
 rule every survey is asked for under the lock, and counted
 in core/rtw_cmd.c rtw_sitesurvey_cmd

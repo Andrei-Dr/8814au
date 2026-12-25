@@ -6537,6 +6537,14 @@ mutant regression 3530 (scan-abort.rules): the survey of a measurement request i
 file core/rtw_rm.c
 perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\trtw_sitesurvey_cmd\(prm->psta->padapter, &parm\);\n)\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n/$1/
 
+mutant regression 3531 (scan-abort.rules): an abort on an interface whose request rides a buddy's survey leaves the request to the buddy's end, and its flag and answer up
+file core/rtw_mlme.c
+perl s/\#ifdef CONFIG_CONCURRENT_MODE\n\t\t\} else if \(pmlmepriv->scanning_via_buddy_intf\) \{\n(?:\t\t\t[^\n]*\n)+?\#endif\n//
+
+mutant regression 3532 (scan-abort.rules): an abort on an interface whose request rides a buddy's survey stores an answer no survey of that interface will give
+file core/rtw_mlme.c
+perl s/(\t\t\t \* no request of this interface then\.\n\t\t\t \*\/\n)\t\t\tanswer = _TRUE;\n\t\t\tpmlmeext->scan_abort = _FALSE;\n/$1\t\t\tpmlmeext->scan_aborted = _TRUE;\n/
+
 mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
 file core/rtw_rm.c
 perl s/(\t\/\* parm\.bw = BW_20M; \*\/\n)/\tparm.duration = prm->q.meas_dur;\n$1/
