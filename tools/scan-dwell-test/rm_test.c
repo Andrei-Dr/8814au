@@ -27,7 +27,8 @@ static unsigned long t_checks, t_failures;
 	} while (0)
 
 static struct sitesurvey_parm got;
-static int surveys, estimates;
+static int surveys, estimates, lock_at_ask;
+static _adapter adapter;
 static u16 est_duration;
 
 u8 rm_get_oper_class_via_ch(u8 ch) { (void)ch; return 81; }
@@ -48,6 +49,7 @@ u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *cmd)
 {
 	(void)p;
 	got = *(struct sitesurvey_parm *)cmd->parmbuf;
+	lock_at_ask = adapter.mlmepriv.lock;
 	surveys++;
 	free(cmd->parmbuf);
 	free(cmd);
@@ -68,7 +70,6 @@ u32 rtw_scan_timeout_decision(_adapter *a, u16 duration)
 
 static void measure(u16 meas_dur)
 {
-	static _adapter adapter;
 	static struct sta_info sta = { .padapter = &adapter };
 	struct rm_obj rm;
 
@@ -81,10 +82,13 @@ static void measure(u16 meas_dur)
 	rm.q.m_mode = 1;
 	rm.q.meas_dur = meas_dur;
 	surveys = estimates = 0;
+	lock_at_ask = -1;
 	est_duration = 0xa5a5;
 	CHECK(rm_sitesurvey(&rm) == _SUCCESS);
 	CHECK(surveys == 1);
 	CHECK(got.token == 0x1234 && got.ch_num == 1 && got.ssid_num == 1);
+	/* asked for under the lock an abort raises its flag under, as every survey is */
+	CHECK(lock_at_ask == 1);
 	CHECK(adapter.mlmepriv.lock == 0);
 }
 
