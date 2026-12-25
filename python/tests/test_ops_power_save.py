@@ -30,14 +30,8 @@ def with_ps(w, ifname, on):
     return w
 
 
-def with_lps(w):
-    """A build with power save (CONFIG_POWER_SAVING = y: LPS), which takes "on"; the default build refuses it."""
-    w['lps'] = True
-    return w
-
-
 def test_enabling_sends_the_state_and_reads_it_back():
-    c, t = caller(with_lps(with_ps(fake.world(iftype='station'), 'wlan0', False)))
+    c, t = caller(with_ps(fake.world(iftype='station'), 'wlan0', False))
     env = c.call(OP, {'ifname': 'wlan0', 'enabled': True})
     assert valid(env) == {'ifname': 'wlan0', 'enabled': True}
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_POWER_SAVE', 'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, PS: 1}}]
@@ -53,16 +47,15 @@ def test_disabling_sends_the_disabled_state():
     assert env['changed'] is True and env['previous'] == {'enabled': True}
 
 
-def test_a_build_without_power_save_refuses_on_and_the_state_stays_off():
-    # cfg80211_rtw_set_power_mgmt: no LPS in the build, so "on" is refused (EOPNOTSUPP) before it is stored
+def test_a_build_without_power_save_takes_on_and_reads_the_request_back():
+    # cfg80211_rtw_set_power_mgmt answers 0 in every build (a refusal would be an error where iw and NetworkManager
+    # had success); cfg80211 then keeps "on", so the read is the request although nothing sleeps without LPS
     c, t = caller(with_ps(fake.world(iftype='station'), 'wlan0', False))
     env = c.call(OP, {'ifname': 'wlan0', 'enabled': True})
-    assert env['ok'] is False and env['error']['code'] == 'unsupported', env
-    assert env['error']['errno'] == errno.EOPNOTSUPP
-    assert 'no power save' in env['error']['message'] and 'nothing changed' in env['error']['message']
-    assert 'iface.info' in env['error']['hint']
+    assert valid(env) == {'ifname': 'wlan0', 'enabled': True}
+    assert env['changed'] is True and env['previous'] == {'enabled': False}
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_POWER_SAVE', 'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, PS: 1}}]
-    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is False
+    assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is True
 
 
 def test_a_build_without_power_save_takes_off():
@@ -73,8 +66,8 @@ def test_a_build_without_power_save_takes_off():
 
 
 def test_a_new_interface_reads_power_save_off():
-    # the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT (rtw_power_mgnt is active by default), and a build without
-    # power save refuses "on" at interface up, which cfg80211 takes as off
+    # the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT (rtw_power_mgnt is active by default, and a build without power
+    # save clears it whatever rtw_power_mgnt says), so cfg80211 starts the interface off
     c, _ = caller(fake.world(iftype='station'))
     assert valid(c.call('iface.info', {'ifname': 'wlan0'}))['power_save'] is False
 
@@ -140,7 +133,7 @@ class AccessPoint(fake.FakeTransport):
 
 def test_on_an_interface_neither_station_nor_monitor_the_state_is_set_with_a_warning():
     # the driver records it (cfg80211_rtw_set_power_mgmt) and enters low power only as a station linked to an AP
-    t = AccessPoint(with_lps(with_ps(fake.world(iftype='station'), 'wlan0', False)))
+    t = AccessPoint(with_ps(fake.world(iftype='station'), 'wlan0', False))
     env = ops.Caller(M, ops.REGISTRY, t).call(OP, {'ifname': 'wlan0', 'enabled': True})
     assert valid(env)['enabled'] is True and env['changed'] is True
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_POWER_SAVE', 'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, PS: 1}}]
