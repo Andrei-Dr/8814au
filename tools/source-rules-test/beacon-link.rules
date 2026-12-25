@@ -22,7 +22,7 @@ guard if \(sta && sta->sta_stats\.rx_beacon_pkts\) => sta->sta_stats\.rx_beacon_
 rule a beacon is this link's unless its primary channel is not the link's; a difference from the join's beacon keys returns this link's beacon, and the join's keys decide nothing
 in core/rtw_wlan_util.c rtw_check_bcn_info
 guard if \(recv_beacon\.ch != pmlmeext->cur_channel\) => goto exit; before _rtw_memcmp\(&recv_beacon, cur_beacon, sizeof\(recv_beacon\)\)
-order if \(rtw_get_bcn_keys\(Adapter, pframe, packet_len, &recv_beacon\) == _FALSE\) => if \(recv_beacon\.ch != pmlmeext->cur_channel\)
+order if \(rtw_get_bcn_keys\(Adapter, pframe, packet_len, &recv_beacon, &dtim\) == _FALSE\) => if \(recv_beacon\.ch != pmlmeext->cur_channel\)
 count 2 ^goto exit;$
 count 1 ^ret = 1;$
 count 1 ^ret = -1;$
@@ -100,7 +100,7 @@ guard if \(\(pmlmeinfo->state & WIFI_FW_AUTH_NULL\) && \(rtw_sta_linking_test_wa
 order pbss = \(WLAN_BSSID_EX \*\)rtw_malloc\(sizeof\(WLAN_BSSID_EX\)\); => rtw_join_bcn_keys_take\(padapter, pframe, len\); => pmlmeinfo->assoc_AP_vendor = check_assoc_AP\(.* => update_TSF\(pmlmeext, pframe, len\);
 never rtw_get_bcn_keys\(|cur_beacon_keys
 in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
-guard if \(rtw_get_bcn_keys\(padapter, pframe, len, &recv_beacon\) == _TRUE\) \{ => RTW_INFO\("%s: beacon keys ready\\n", __func__\); => _rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);
+guard if \(rtw_get_bcn_keys\(padapter, pframe, len, &recv_beacon, &dtim\) == _TRUE\) \{ => RTW_INFO\("%s: beacon keys ready\\n", __func__\); => _rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);
 need ^_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);$
 call pmlmepriv->bcn_keys_differ_told = _FALSE;
 never pmlmepriv->csa_pend
@@ -147,3 +147,21 @@ count 1 chbw_pend
 rule the floor of a pending switch counts one tick of the slowest clock a build can have (HZ 100, 10 ms); a slower tick is refused at compile time next to the constant (proved by tools/bcn-confirm-test make hz-refusal)
 in include/rtw_bcn_confirm.h
 count 1 ^#define RTW_CSA_CLOCK_STEP_MS 10$
+
+rule the DTIM period a station dump reports is of a beacon judged this link's: reading a beacon's keys stores none, a join clears it, a beacon gives it only past the channel and width checks, and a disconnect clears it
+in core/rtw_wlan_util.c rtw_get_bcn_keys
+never ->dtim = |\.dtim =
+call \*dtim = elems\.tim\[1\]; inside if \(elems\.tim && elems\.tim_len >= 2\) \{
+in core/rtw_wlan_util.c rtw_check_bcn_info
+order if \(recv_beacon\.ch != pmlmeext->cur_channel\) => ret = -1; => if \(dtim\)
+guard if \(dtim\) => pmlmeext->dtim = dtim;
+in core/rtw_wlan_util.c
+count 1 ->dtim = |\.dtim =
+in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
+need ^u8 dtim = 0;$
+need ^padapter->mlmeextpriv\.dtim = 0;$
+never dtim = dtim|if \(dtim\)
+in core/rtw_mlme_ext.c rtw_mlmeext_disconnect
+need ^pmlmeext->dtim = 0;$
+in core/rtw_mlme_ext.c
+count 2 ->dtim = |\.dtim =

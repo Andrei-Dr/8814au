@@ -2277,14 +2277,21 @@ static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct beacon_keys recv_beacon;
+	u8 dtim = 0;
 
-	if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
+	if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon, &dtim) == _TRUE) {
 		RTW_INFO("%s: beacon keys ready\n", __func__);
 		_rtw_memcpy(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof(recv_beacon));
 	} else {
 		RTW_ERR("%s: get beacon keys failed\n", __func__);
 		_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 	}
+	/*
+	 * No DTIM period yet: never the one an earlier link left, and not this
+	 * beacon's either, which nothing has compared with the link. The first
+	 * beacon judged the link's gives it (rtw_check_bcn_info()).
+	 */
+	padapter->mlmeextpriv.dtim = 0;
 	pmlmepriv->chbw_pend.active = 0;
 	pmlmepriv->bcn_keys_differ_told = _FALSE;
 #ifdef CONFIG_DFS
@@ -14044,6 +14051,8 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 #endif
 	rtw_hal_set_hwreg(padapter, HW_VAR_MLME_DISCONNECT, 0);
 	rtw_hal_set_hwreg(padapter, HW_VAR_BSSID, null_addr);
+	/* the link is over: the DTIM period its beacons gave is no later link's */
+	pmlmeext->dtim = 0;
 	if (self_action == MLME_STA_DISCONNECTED)
 		rtw_hal_rcr_set_chk_bssid(padapter, self_action);
 

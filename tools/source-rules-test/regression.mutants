@@ -6564,3 +6564,31 @@ perl s/\tif \(pxmitbuf->sctx == &sctx\)\n(\t\tpxmitbuf->sctx = NULL;\n\t_exit_cr
 mutant regression 3450 (mgmt-tx-status.rules): the older wait compares and clears after the lock is let go
 file core/rtw_mlme_ext.c
 perl s/(\tif \(pxmitbuf->sctx == &sctx\)\n\t\tpxmitbuf->sctx = NULL;\n)(\t_exit_critical\(&pxmitpriv->lock_sctx, &irqL\);\n)(\n\treturn ret;)/$2$1$3/
+
+mutant regression 3461 (station-dump.rules): the receive path tests each frame a second time for the pair the station dump reads
+file core/rtw_recv.c
+perl s/\t\telse \{\n\t\t\tpsta->curr_rx_rate = pattrib->data_rate;\n(\t\t\tWRITE_ONCE\(psta->rx_rate_bw, [^\n]*\n)\t\t\}\n\t\}\n/\t\telse\n\t\t\tpsta->curr_rx_rate = pattrib->data_rate;\n\t}\n\tif (psta && IsFrameTypeData(wlanhdr) && !is_ra_bmc)\n$1/
+
+mutant regression 3462 (station-dump.rules): the pair is kept before the phy status gave the width: every dump leaves the rate out
+file core/rtw_recv.c
+perl s/(\tpkt_info\.data_rate = pattrib->data_rate;\n.*?)(\tif \(psta && IsFrameTypeData\(wlanhdr\)\) \{\n.*?\n\t\}\n)/$2$1/s
+
+mutant regression 3463 (station-dump.rules): the receive path works the rate out per frame again
+file core/rtw_recv.c
+perl s/WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_raw\(pattrib->data_rate, pattrib->bw\)\);/WRITE_ONCE(psta->rx_rate_bw, (pattrib->data_rate & RTW_TXR_CODE_MASK) > RTW_TXR_CODE_LAST ? 0 : rtw_rx_rate_raw(pattrib->data_rate, pattrib->bw));/
+
+mutant regression 3464 (beacon-link.rules): reading a beacon's keys stores its DTIM period before the beacon is judged
+file core/rtw_wlan_util.c
+perl s/\t\t\*dtim = elems\.tim\[1\];/\t\tAdapter->mlmeextpriv.dtim = *dtim = elems.tim[1];/
+
+mutant regression 3465 (beacon-link.rules): a beacon off the link's channel gives the link its DTIM period
+file core/rtw_wlan_util.c
+perl s/(\t\/\* not on the link's primary channel: not this link's beacon \*\/\n)(.*?)(\tif \(dtim\)\n\t\tpmlmeext->dtim = dtim;\n)/$3$1$2/s
+
+mutant regression 3466 (beacon-link.rules): a join takes the DTIM period of its beacon before any beacon is judged the link's
+file core/rtw_mlme_ext.c
+perl s/\tpadapter->mlmeextpriv\.dtim = 0;/\tpadapter->mlmeextpriv.dtim = dtim;/
+
+mutant regression 3467 (beacon-link.rules): a disconnect leaves the link's DTIM period for the station dump of the next
+file core/rtw_mlme_ext.c
+perl s/\tpmlmeext->dtim = 0;\n//

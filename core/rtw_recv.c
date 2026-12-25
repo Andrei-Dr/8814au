@@ -6592,12 +6592,6 @@ static void rx_query_phy_status_of(
 	pkt_info.is_packet_beacon = pkt_info.is_packet_match_bssid
 				 && (get_frame_sub_type(wlanhdr) == WIFI_BEACON);
 
-	if (psta && IsFrameTypeData(wlanhdr)) {
-		if (is_ra_bmc)
-			psta->curr_rx_rate_bmc = pattrib->data_rate;
-		else
-			psta->curr_rx_rate = pattrib->data_rate;
-	}
 	pkt_info.data_rate = pattrib->data_rate;
 
 	odm_phy_status_query(&pHalData->odmpriv, p_phy_info, pphy_status, &pkt_info);
@@ -6606,9 +6600,20 @@ static void rx_query_phy_status_of(
 	if (pattrib->bw == CHANNEL_WIDTH_MAX)
 		pattrib->bw = p_phy_info->band_width;
 
-	/* the rate and width the station dump reports, as one store: a reader sees one frame's pair */
-	if (psta && IsFrameTypeData(wlanhdr) && !is_ra_bmc)
-		WRITE_ONCE(psta->rx_rate_bw, rtw_rx_rate_pack(pattrib->data_rate, pattrib->bw));
+	/*
+	 * After the width is known. For a unicast data frame the rate and the
+	 * width go into the station's entry as they came, in one store beside
+	 * the rate's own (a reader sees one frame's pair): what they say is
+	 * worked out when a station dump asks, not here per frame.
+	 */
+	if (psta && IsFrameTypeData(wlanhdr)) {
+		if (is_ra_bmc)
+			psta->curr_rx_rate_bmc = pattrib->data_rate;
+		else {
+			psta->curr_rx_rate = pattrib->data_rate;
+			WRITE_ONCE(psta->rx_rate_bw, rtw_rx_rate_raw(pattrib->data_rate, pattrib->bw));
+		}
+	}
 
 	{
 		precvframe->u.hdr.psta = NULL;

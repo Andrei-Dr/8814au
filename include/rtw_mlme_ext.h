@@ -890,7 +890,7 @@ void	update_ldpc_stbc_cap(struct sta_info *psta);
 bool rtw_validate_value(u16 EID, u8 *p, u16 len);
 bool hidden_ssid_ap(WLAN_BSSID_EX *snetwork);
 int rtw_get_bcn_keys(ADAPTER *Adapter, u8 *pframe, u32 packet_len,
-		struct beacon_keys *recv_beacon);
+		struct beacon_keys *recv_beacon, u8 *dtim);
 int validate_beacon_len(u8 *pframe, uint len);
 void rtw_dump_bcn_keys(void *sel, struct beacon_keys *recv_beacon);
 int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len);

@@ -2640,7 +2640,7 @@ void rtw_debug_rx_bcn(_adapter *adapter, u8 *pframe, u32 packet_len)
  *	WLAN_EID_PWR_CONSTRAINT
  */
 int rtw_get_bcn_keys(ADAPTER *Adapter, u8 *pframe, u32 packet_len,
-		     struct beacon_keys *recv_beacon)
+		     struct beacon_keys *recv_beacon, u8 *dtim)
 {
 	int left;
 	u16 capability;
@@ -2727,14 +2727,17 @@ int rtw_get_bcn_keys(ADAPTER *Adapter, u8 *pframe, u32 packet_len,
 	} else if (capability & BIT(4))
 		recv_beacon->encryp_protocol = ENCRYP_PROTOCOL_WEP;
 
-	/* the DTIM period is the second byte of the element */
+	/*
+	 * The DTIM period is the second byte of the element. It goes to the
+	 * caller (@dtim is written only here), who keeps it for the link once
+	 * the beacon is the link's: anyone in range can send a beacon with the
+	 * AP's address, and this runs before the caller has looked at it.
+	 */
 	if (elems.tim && elems.tim_len >= 2) {
-		struct mlme_ext_priv *pmlmeext = &Adapter->mlmeextpriv;
-
 		#ifdef DBG_RX_BCN
-		_rtw_memcpy(pmlmeext->tim, elems.tim, 4);
+		_rtw_memcpy(Adapter->mlmeextpriv.tim, elems.tim, 4);
 		#endif
-		pmlmeext->dtim = elems.tim[1];
+		*dtim = elems.tim[1];
 	}
 
 	return _TRUE;
@@ -2785,12 +2788,13 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 	struct beacon_keys *cur_beacon = &pmlmepriv->cur_beacon_keys;
 	struct beacon_keys recv_beacon;
 	u8 other_side;
+	u8 dtim = 0;
 	int ret = 0;
 
 	if (is_client_associated_to_ap(Adapter) == _FALSE)
 		goto exit_success;
 
-	if (rtw_get_bcn_keys(Adapter, pframe, packet_len, &recv_beacon) == _FALSE)
+	if (rtw_get_bcn_keys(Adapter, pframe, packet_len, &recv_beacon, &dtim) == _FALSE)
 		goto exit_success; /* parsing failed => broken IE */
 
 #ifdef DBG_RX_BCN
@@ -2819,6 +2823,13 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 		ret = -1;
 		goto exit;
 	}
+
+	/*
+	 * This link's beacon: its DTIM period is the link's (the station dump
+	 * reports it). One with no TIM that can be read keeps what the link has.
+	 */
+	if (dtim)
+		pmlmeext->dtim = dtim;
 
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	if (_rtw_memcmp(&recv_beacon, cur_beacon, sizeof(recv_beacon)) == _TRUE)

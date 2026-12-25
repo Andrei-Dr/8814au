@@ -624,7 +624,7 @@ struct sta_info {
 	u8 max_agg_num_minimal_record; /*keep minimal tx desc max_agg_num setting*/
 	u8 curr_rx_rate;
 	u8 curr_rx_rate_bmc;
-	/* the last unicast data frame's rate and width, for the station dump (rtw_rx_rate_pack()) */
+	/* the last unicast data frame's rate and width, for the station dump (rtw_rx_rate_raw()) */
 	u16 rx_rate_bw;
 	/*
 	 * Per RX path, the power of the last frame from this station whose
