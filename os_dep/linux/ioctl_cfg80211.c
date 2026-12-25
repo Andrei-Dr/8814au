@@ -4146,6 +4146,9 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 	 * The dwell per channel the request names (TUs; 0: none), in the
 	 * survey's ms. One the survey cannot hold is refused before anything
 	 * is done; duration_mandatory needs nothing more, the dwell is kept.
+	 * A request that names one and gets no survey of its own (a busy
+	 * exit below, or a buddy interface's survey it would have shared) is
+	 * reported aborted.
 	 */
 	if (rtw_scan_dwell_ms(request->duration, &dwell_ms) < 0)
 		return -EINVAL;
@@ -4282,7 +4285,7 @@ bypass_p2p_chk:
 		#ifdef CONFIG_CONCURRENT_MODE
 		case SS_DENY_BUDDY_UNDER_SURVEY :
 			{
-				bool scan_via_buddy = rtw_cfg80211_scan_via_buddy(padapter, request);
+				bool scan_via_buddy = dwell_ms ? _FALSE : rtw_cfg80211_scan_via_buddy(padapter, request);
 
 				if (scan_via_buddy == _FALSE)
 					need_indicate_scan_done = _TRUE;
@@ -4411,7 +4414,7 @@ bypass_p2p_chk:
 		goto check_need_indicate_scan_done;
 
 	} else if (rtw_mi_buddy_check_fwstate(padapter, _FW_UNDER_SURVEY)) {
-		bool scan_via_buddy = rtw_cfg80211_scan_via_buddy(padapter, request);
+		bool scan_via_buddy = dwell_ms ? _FALSE : rtw_cfg80211_scan_via_buddy(padapter, request);
 
 		if (scan_via_buddy == _FALSE)
 			need_indicate_scan_done = _TRUE;
@@ -4499,7 +4502,8 @@ check_need_indicate_scan_done:
 		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 		rtw_cfg80211_set_scan_req(pwdev_priv, request);
 		pwdev_priv->deferred_scan_req = request;
-		pwdev_priv->deferred_scan_aborted = scan_refused;
+		/* a request that named a dwell and gets no survey was not carried out: aborted, not complete */
+		pwdev_priv->deferred_scan_aborted = rtw_scan_unrun_aborted(scan_refused, dwell_ms);
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 		/*
 		 * mod_: a work still pending for an earlier request that another

@@ -42,13 +42,17 @@ static inline int rtw_scan_dwell_ms(u16 tu, u16 *ms)
  * @refused: the request was refused inside a scan hold-off
  * @dwell_ms: the dwell per channel the request named, in ms (0: none)
  *
+ * A request that named a dwell asked for that time on each channel: when no
+ * channel is visited for it, it was not carried out, and the results of the
+ * last survey are not its answer. A request that named none keeps the answer
+ * it always had.
+ *
  * Returns 1 when the request is reported aborted, 0 when it is reported
  * complete, with the results of the last survey.
  */
 static inline int rtw_scan_unrun_aborted(int refused, u16 dwell_ms)
 {
-	(void)dwell_ms;
-	return refused ? 1 : 0;
+	return (refused || dwell_ms) ? 1 : 0;
 }
 
 #endif /* __RTW_SCAN_DWELL_H_ */

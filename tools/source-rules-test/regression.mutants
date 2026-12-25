@@ -3014,7 +3014,7 @@ perl s/\t\tinfo\.aborted = aborted;\n//
 
 mutant regression 1589 (scan-report.rules): every request answered without scanning is stored as refused, not only the one a hold-off refused
 file os_dep/linux/ioctl_cfg80211.c
-perl s/pwdev_priv->deferred_scan_aborted = scan_refused;/pwdev_priv->deferred_scan_aborted = _TRUE;/
+perl s/pwdev_priv->deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);/pwdev_priv->deferred_scan_aborted = _TRUE;/
 
 mutant regression 1535 (usb-probe.rules): the RtInPipe bound is removed from the one test, so in endpoints are stored with no bound
 file os_dep/linux/usb_intf.c
@@ -6432,3 +6432,11 @@ perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->
 mutant regression 3423 (scan-dwell.rules): the scan's timeout estimate loses the duration of a measurement request
 file core/rtw_cmd.c
 perl s/pparm->duration \? pparm->duration : pparm->meas_duration\)/pparm->duration)/
+
+mutant regression 3424 (scan-dwell.rules): a request that named a dwell and got no survey is reported complete again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/deferred_scan_aborted = rtw_scan_unrun_aborted\(scan_refused, dwell_ms\);/deferred_scan_aborted = scan_refused;/
+
+mutant regression 3425 (scan-dwell.rules): a request that names a dwell shares a buddy interface's survey and its time per channel
+file os_dep/linux/ioctl_cfg80211.c
+perl s/scan_via_buddy = dwell_ms \? _FALSE : rtw_cfg80211_scan_via_buddy/scan_via_buddy = rtw_cfg80211_scan_via_buddy/
