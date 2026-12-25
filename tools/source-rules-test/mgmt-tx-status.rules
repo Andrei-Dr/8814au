@@ -26,6 +26,14 @@ guard if \(sent\) => rtw_sctx_wait\(&sctx, __func__\);
 count 1 pxmitbuf->sctx = NULL;
 count 1 rtw_hal_mgnt_xmit\(
 
+rule the older wait takes back only the context it set, under the completion's lock
+in core/rtw_mlme_ext.c dump_mgntframe_and_wait
+order pxmitbuf->sctx = &sctx; => ret = rtw_hal_mgnt_xmit\(padapter, pmgntframe\); => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+guard if \(pxmitbuf->sctx == &sctx\) => pxmitbuf->sctx = NULL;
+count 1 pxmitbuf->sctx = NULL;
+in core/rtw_mlme_ext.c
+held pxmitbuf->sctx = NULL; => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+
 rule only a frame that never reached the bus is "not sent"; a write that completed with an error has its own outcome, and what is not known is unknown
 in core/rtw_mlme_ext.c dump_mgntframe_and_wait_write
 guard if \(!sent\) => return RTW_MGNT_TX_NOT_SENT;

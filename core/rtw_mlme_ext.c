@@ -8732,8 +8732,14 @@ s32 dump_mgntframe_and_wait(_adapter *padapter, struct xmit_frame *pmgntframe, i
 	if (ret == _SUCCESS)
 		ret = rtw_sctx_wait(&sctx, __func__);
 
+	/*
+	 * Only the context this wait set: a buffer whose write completed, or
+	 * that a refusal freed, is back in the pool and may carry a later
+	 * sender's, which is that sender's to clear.
+	 */
 	_enter_critical(&pxmitpriv->lock_sctx, &irqL);
-	pxmitbuf->sctx = NULL;
+	if (pxmitbuf->sctx == &sctx)
+		pxmitbuf->sctx = NULL;
 	_exit_critical(&pxmitpriv->lock_sctx, &irqL);
 
 	return ret;

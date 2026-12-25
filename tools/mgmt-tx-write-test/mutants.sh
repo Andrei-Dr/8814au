@@ -91,6 +91,10 @@ mutant "the frame is handed over without a context" $M \
 	's/(\trtw_sctx_init\(&sctx, timeout_ms\);\n)\tpxmitbuf->sctx = &sctx;\n(\n\tsent = )/$1$2/'
 mutant "an interface that cannot run is handed the frame" $M \
 	's/(u8 dump_mgntframe_and_wait_write\(.*?)\tif \(RTW_CANNOT_RUN\(padapter\)\) \{/$1\tif (0) {/s'
+mutant "the older wait clears a context that is not its own" $M \
+	's/\tif \(pxmitbuf->sctx == &sctx\)\n(\t\tpxmitbuf->sctx = NULL;\n\t_exit_critical)/$1/'
+mutant "the older wait leaves its context on the buffer" $M \
+	's/\tif \(pxmitbuf->sctx == &sctx\)\n\t\tpxmitbuf->sctx = NULL;\n(\t_exit_critical)/$1/'
 
 U=os_dep/linux/usb_ops_linux.c
 

@@ -6452,3 +6452,11 @@ perl s/rtw_sctx_done_err\(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_PORT_ERR\);/rtw_s
 mutant regression 3448 (mgmt-tx-status.rules): a buffer freed with its context still set is answered "not sent"
 file core/rtw_mlme_ext.c
 perl s/\tcase RTW_SCTX_DONE_TX_DENY:\n\tcase RTW_SCTX_DONE_WRITE_PORT_ERR:\n/\tcase RTW_SCTX_DONE_TX_DENY:\n\tcase RTW_SCTX_DONE_BUF_FREE:\n\tcase RTW_SCTX_DONE_WRITE_PORT_ERR:\n/
+
+mutant regression 3449 (mgmt-tx-status.rules): the older wait clears the buffer's context whoever set it
+file core/rtw_mlme_ext.c
+perl s/\tif \(pxmitbuf->sctx == &sctx\)\n(\t\tpxmitbuf->sctx = NULL;\n\t_exit_critical)/$1/
+
+mutant regression 3450 (mgmt-tx-status.rules): the older wait compares and clears after the lock is let go
+file core/rtw_mlme_ext.c
+perl s/(\tif \(pxmitbuf->sctx == &sctx\)\n\t\tpxmitbuf->sctx = NULL;\n)(\t_exit_critical\(&pxmitpriv->lock_sctx, &irqL\);\n)(\n\treturn ret;)/$2$1$3/
