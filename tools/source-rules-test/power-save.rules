@@ -18,3 +18,15 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_has_lps
 call return false;
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_has_lps under CONFIG_LPS
 call return true;
+
+# cfg80211 starts an interface's power save state from the wiphy's
+# WIPHY_FLAG_PS_ON_BY_DEFAULT (and sets the flag itself in a kernel built
+# with CONFIG_CFG80211_DEFAULT_PS), then hands that state to the driver each
+# time a station interface comes up. A build that cannot sleep clears the
+# flag, so the default the kernel reports is the radio's.
+
+rule the wiphy says power save is on by default only in a build with LPS loaded with power save, and clears the flag otherwise
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
+call wiphy->flags \|= WIPHY_FLAG_PS_ON_BY_DEFAULT; inside if \(rtw_cfg80211_has_lps\(\) && regsty->power_mgnt != PS_MODE_ACTIVE\)
+count 1 wiphy->flags \|= WIPHY_FLAG_PS_ON_BY_DEFAULT;
+count 1 wiphy->flags &= ~WIPHY_FLAG_PS_ON_BY_DEFAULT;
