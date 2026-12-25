@@ -4,25 +4,59 @@
 # status given after a blind sleep. The handler waits, at most 500 ms, for the
 # write's USB completion (dump_mgntframe_and_wait_write()):
 #  - a write that completed is reported sent, after the same 50 ms as before;
-#  - a frame refused before it reached the bus, or whose write failed, is
-#    reported not sent, and the retry loop tries it again as before: nothing
-#    of it went out;
-#  - a write with no completion within the bound may still go out: it is never
-#    tried again, and it is reported not acknowledged.
-# A frame whose first write completed is never sent a second time. The build
-# with CONFIG_XMIT_ACK keeps its ACK wait as it is.
+#  - a frame refused before the write, or whose write the submit refused, is
+#    reported not sent, and the retry loop tries it again: nothing of it went
+#    out;
+#  - a write that completed with an error has a status of its own
+#    (usb_write_port_complete()): something of it may have gone out, so it is
+#    never tried again, and it is reported not acknowledged, after the same
+#    50 ms;
+#  - a write with no completion within the bound may still go out, and any
+#    other status says nothing about the bus: never tried again, reported
+#    not acknowledged.
+# A frame that reached the bus is never sent a second time by the driver: the
+# frame goes out once, as asked. The build with CONFIG_XMIT_ACK keeps its ACK
+# wait as it is. The outcomes themselves are run by tools/mgmt-tx-write-test.
 
-rule the write's outcome is read under the completion's lock, and the wait clears only the context it set
+rule the write's status is read under the completion's lock, and the wait clears only the context it set
 in core/rtw_mlme_ext.c dump_mgntframe_and_wait_write
-order pxmitbuf->sctx = &sctx; => sent = rtw_hal_mgnt_xmit\(padapter, pmgntframe\) == _SUCCESS; => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => if \(pxmitbuf->sctx == &sctx\) \{ => pxmitbuf->sctx = NULL; => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+order pxmitbuf->sctx = &sctx; => sent = rtw_hal_mgnt_xmit\(padapter, pmgntframe\) == _SUCCESS; => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => status = sctx\.status; => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+guard if \(pxmitbuf->sctx == &sctx\) => pxmitbuf->sctx = NULL;
 guard if \(sent\) => rtw_sctx_wait\(&sctx, __func__\);
-need outcome = sent \? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;
-need outcome = sent && sctx\.status == RTW_SCTX_DONE_SUCCESS \? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;
+count 1 pxmitbuf->sctx = NULL;
 count 1 rtw_hal_mgnt_xmit\(
+
+rule the older wait takes back only the context it set, under the completion's lock
+in core/rtw_mlme_ext.c dump_mgntframe_and_wait
+order pxmitbuf->sctx = &sctx; => ret = rtw_hal_mgnt_xmit\(padapter, pmgntframe\); => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+guard if \(pxmitbuf->sctx == &sctx\) => pxmitbuf->sctx = NULL;
+count 1 pxmitbuf->sctx = NULL;
+in core/rtw_mlme_ext.c
+held pxmitbuf->sctx = NULL; => _enter_critical\(&pxmitpriv->lock_sctx, &irqL\); => _exit_critical\(&pxmitpriv->lock_sctx, &irqL\);
+
+rule only a frame that never reached the bus is "not sent"; a write that completed with an error has its own outcome, and what is not known is unknown
+in core/rtw_mlme_ext.c dump_mgntframe_and_wait_write
+guard if \(!sent\) => return RTW_MGNT_TX_NOT_SENT;
+count 3 return RTW_MGNT_TX_NOT_SENT;
+count 1 return RTW_MGNT_TX_SENT;
+count 1 return RTW_MGNT_TX_WRITE_ERR;
+count 1 return RTW_MGNT_TX_UNKNOWN;
+count 1 RTW_SCTX_DONE_WRITE_COMPLETE_ERR
+count 1 RTW_SCTX_DONE_WRITE_PORT_ERR
+count 1 RTW_SCTX_DONE_TX_DENY
+never RTW_SCTX_DONE_BUF_
+
+rule the completion gives a write error a status of its own; the submit's refusal keeps the other
+in os_dep/linux/usb_ops_linux.c usb_write_port_complete
+need purb->status \? RTW_SCTX_DONE_WRITE_COMPLETE_ERR : RTW_SCTX_DONE_SUCCESS\);
+never RTW_SCTX_DONE_WRITE_PORT_ERR
+in os_dep/linux/usb_ops_linux.c usb_write_port
+count 1 rtw_sctx_done_err\(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_PORT_ERR\);
+never RTW_SCTX_DONE_WRITE_COMPLETE_ERR
 
 rule a frame user space sends waits for its write, keeps the 50 ms after a completed one, and retries only one that was not sent
 in os_dep/linux/ioctl_cfg80211.c _cfg80211_rtw_mgmt_tx
-order w = dump_mgntframe_and_wait_write\(padapter, pmgntframe, 500\); => if \(w == RTW_MGNT_TX_SENT\) => rtw_msleep_os\(50\); => ret = w == RTW_MGNT_TX_NOT_SENT \? _FAIL : _SUCCESS;
+order w = dump_mgntframe_and_wait_write\(padapter, pmgntframe, 500\); => if \(w == RTW_MGNT_TX_SENT \|\| w == RTW_MGNT_TX_WRITE_ERR\) => rtw_msleep_os\(50\); => ack = w == RTW_MGNT_TX_SENT; => ret = w == RTW_MGNT_TX_NOT_SENT \? _FAIL : _SUCCESS;
 guard if \(outcome\) => \*outcome = w;
 in os_dep/linux/ioctl_cfg80211.c rtw_mgnt_tx_handler
 need mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack, mgnt_parm->outcome\) == _SUCCESS\)
@@ -30,7 +64,7 @@ in core/rtw_cmd.c rtw_mgnt_tx_cmd
 guard if \(outcome\) => \*outcome = RTW_MGNT_TX_NOT_SENT;
 count 1 mgnt_parm->outcome = outcome;
 
-rule a write with no completion is reported not acknowledged
+rule only a write that completed is reported acknowledged
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
 need tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK, &outcome\);
-need rtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL\);
+need rtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL\);

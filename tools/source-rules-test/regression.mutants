@@ -6267,15 +6267,15 @@ perl s/\tif \(duration\)\n\t\tscan_ms = duration;/\tif (ss->duration)\n\t\tscan_
 
 mutant regression 3270 (mgmt-tx-status.rules): the wait clears the buffer's context whoever set it
 file core/rtw_mlme_ext.c
-perl s/\tif \(pxmitbuf->sctx == &sctx\) \{\n\t\tpxmitbuf->sctx = NULL;\n\t\toutcome = sent \? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;\n\t\} else\n/\tpxmitbuf->sctx = NULL;\n\tif (sent && sctx.status == RTW_SCTX_DONE_SUBMITTED)\n\t\toutcome = RTW_MGNT_TX_UNKNOWN;\n\telse\n/
+perl s/\tif \(pxmitbuf->sctx == &sctx\)\n\t\tpxmitbuf->sctx = NULL;\n\tstatus = sctx\.status;/\tpxmitbuf->sctx = NULL;\n\tstatus = sctx.status;/
 
 mutant regression 3271 (mgmt-tx-status.rules): a write with no completion is reported sent
 file core/rtw_mlme_ext.c
-perl s/outcome = sent \? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;/outcome = sent ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/
+perl s/\tdefault:\n\t\treturn RTW_MGNT_TX_UNKNOWN;/\tdefault:\n\t\treturn RTW_MGNT_TX_SENT;/
 
 mutant regression 3272 (mgmt-tx-status.rules): a failed write is reported sent
 file core/rtw_mlme_ext.c
-perl s/outcome = sent && sctx\.status == RTW_SCTX_DONE_SUCCESS \? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/outcome = sent ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/
+perl s/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_WRITE_ERR;/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_SENT;/
 
 mutant regression 3273 (mgmt-tx-status.rules): a frame with no completion is tried again
 file os_dep/linux/ioctl_cfg80211.c
@@ -6283,11 +6283,11 @@ perl s/ret = w == RTW_MGNT_TX_NOT_SENT \? _FAIL : _SUCCESS;/ret = w == RTW_MGNT_
 
 mutant regression 3274 (mgmt-tx-status.rules): the 50 ms after a completed write go
 file os_dep/linux/ioctl_cfg80211.c
-perl s/\t\tif \(w == RTW_MGNT_TX_SENT\)\n\t\t\trtw_msleep_os\(50\);\n//
+perl s/\t\tif \(w == RTW_MGNT_TX_SENT \|\| w == RTW_MGNT_TX_WRITE_ERR\)\n\t\t\trtw_msleep_os\(50\);\n//
 
 mutant regression 3275 (mgmt-tx-status.rules): a write with no completion is reported acknowledged
 file os_dep/linux/ioctl_cfg80211.c
-perl s/tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL/tx_ret == _SUCCESS, GFP_KERNEL/
+perl s/tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL/tx_ret == _SUCCESS, GFP_KERNEL/
 
 mutant regression 3276 (mgmt-tx-status.rules): the caller's outcome keeps what it held when the handler never runs
 file core/rtw_cmd.c
@@ -6524,3 +6524,43 @@ perl s/scan_via_buddy = dwell_ms \? _FALSE : rtw_cfg80211_scan_via_buddy/scan_vi
 mutant regression 3426 (scan-dwell.rules): the survey's baseline pass halves a dwell the request named again
 file core/rtw_mlme_ext.c
 perl s/scan_ms = rtw_scan_bl_ms\(scan_ms, ss->duration\);/scan_ms = scan_ms \/ 2;/
+
+mutant regression 3441 (mgmt-tx-status.rules): a write that completed with an error is answered "not sent", which is tried again
+file core/rtw_mlme_ext.c
+perl s/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_WRITE_ERR;/\tcase RTW_SCTX_DONE_WRITE_COMPLETE_ERR:\n\t\treturn RTW_MGNT_TX_NOT_SENT;/
+
+mutant regression 3442 (mgmt-tx-status.rules): the completion gives a write error the status of a refused submit again
+file os_dep/linux/usb_ops_linux.c
+perl s/purb->status \? RTW_SCTX_DONE_WRITE_COMPLETE_ERR : RTW_SCTX_DONE_SUCCESS/purb->status ? RTW_SCTX_DONE_WRITE_PORT_ERR : RTW_SCTX_DONE_SUCCESS/
+
+mutant regression 3443 (mgmt-tx-status.rules): a write that completed with an error is reported acknowledged
+file os_dep/linux/ioctl_cfg80211.c
+perl s/tx_ret == _SUCCESS && outcome == RTW_MGNT_TX_SENT, GFP_KERNEL/tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL/
+
+mutant regression 3444 (mgmt-tx-status.rules): a status that is no completion is answered "not sent"
+file core/rtw_mlme_ext.c
+perl s/\tdefault:\n\t\treturn RTW_MGNT_TX_UNKNOWN;/\tdefault:\n\t\treturn RTW_MGNT_TX_NOT_SENT;/
+
+mutant regression 3445 (mgmt-tx-status.rules): the 50 ms after a write that completed with an error go
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(w == RTW_MGNT_TX_SENT \|\| w == RTW_MGNT_TX_WRITE_ERR\)/if (w == RTW_MGNT_TX_SENT)/
+
+mutant regression 3446 (mgmt-tx-status.rules): the retry loop is told to try a write that completed with an error again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/ret = w == RTW_MGNT_TX_NOT_SENT \? _FAIL : _SUCCESS;/ret = w == RTW_MGNT_TX_NOT_SENT || w == RTW_MGNT_TX_WRITE_ERR ? _FAIL : _SUCCESS;/
+
+mutant regression 3447 (mgmt-tx-status.rules): a refused submit is given the completion's error status
+file os_dep/linux/usb_ops_linux.c
+perl s/rtw_sctx_done_err\(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_PORT_ERR\);/rtw_sctx_done_err(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_COMPLETE_ERR);/
+
+mutant regression 3448 (mgmt-tx-status.rules): a buffer freed with its context still set is answered "not sent"
+file core/rtw_mlme_ext.c
+perl s/\tcase RTW_SCTX_DONE_TX_DENY:\n\tcase RTW_SCTX_DONE_WRITE_PORT_ERR:\n/\tcase RTW_SCTX_DONE_TX_DENY:\n\tcase RTW_SCTX_DONE_BUF_FREE:\n\tcase RTW_SCTX_DONE_WRITE_PORT_ERR:\n/
+
+mutant regression 3449 (mgmt-tx-status.rules): the older wait clears the buffer's context whoever set it
+file core/rtw_mlme_ext.c
+perl s/\tif \(pxmitbuf->sctx == &sctx\)\n(\t\tpxmitbuf->sctx = NULL;\n\t_exit_critical)/$1/
+
+mutant regression 3450 (mgmt-tx-status.rules): the older wait compares and clears after the lock is let go
+file core/rtw_mlme_ext.c
+perl s/(\tif \(pxmitbuf->sctx == &sctx\)\n\t\tpxmitbuf->sctx = NULL;\n)(\t_exit_critical\(&pxmitpriv->lock_sctx, &irqL\);\n)(\n\treturn ret;)/$2$1$3/
