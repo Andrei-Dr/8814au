@@ -41,8 +41,8 @@
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-25T06:33:07Z",
-      "version": "adc549cbabf75363"
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "636677eae620cad8"
     },
     "references/limits.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -117,8 +117,8 @@
       "version": "abfef3bbf882afc8"
     },
     "references/op-iface.send_frame.md": {
-      "updated_at": "2026-12-25T06:34:16Z",
-      "version": "46c76ffabc45bd74"
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "008c667d51572d4c"
     },
     "references/op-iface.set_bitrates.md": {
       "updated_at": "2026-12-24T18:09:11Z",
@@ -225,8 +225,8 @@
       "version": "bf3250c735849a96"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-25T06:33:07Z",
-      "version": "747c61a25f55aac7"
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "8404dd81792b051d"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -417,8 +417,8 @@
       "version": "2ed8c70edbe789d6"
     },
     "references/schema-FrameSent.md": {
-      "updated_at": "2026-12-25T06:33:07Z",
-      "version": "dcbf5f913be7ad01"
+      "updated_at": "2026-12-25T07:04:52Z",
+      "version": "cc4e7a097b373d2d"
     },
     "references/schema-Freq.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -642,5 +642,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "1140cc0a13a8163c"
+  "version": "8170d68c1d84745d"
 }

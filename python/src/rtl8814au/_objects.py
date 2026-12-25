@@ -728,14 +728,14 @@ class ClientIface(Namespace):
         return self._run('iface.set_bitrates', {'ifname': ifname, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
 
     def send_frame(self, ifname: str, frame: str, *, freq: int | None = None, wait_ms: int | None = None, dont_wait_for_ack: bool = False, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
-        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie cfg80211 gave the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
+        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie the kernel's reply names for the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
 
         Op iface.send_frame. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: no. Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
 
         Args:
             ifname: Ifname, string.
             frame: The management frame as the hex text of its bytes, without its FCS, sent as it is. Only its first two octets are read, to check its type and subtype against the wiphy's TX frame types. string.
-            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's is off-channel transmit. Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's goes with OFFCHANNEL_TX_OK where the wiphy advertises off-channel transmit, and alone where it does not (the driver answers it). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
             wait_ms: How long to stay on the frequency after the frame, in ms (NL80211_ATTR_DURATION); only on a wiphy that advertises off-channel transmit. integer; set by the SDK (NL80211_MIN_REMAIN_ON_CHANNEL_TIME is the kernel's floor; the ceiling is the wiphy's MAX_REMAIN_ON_CHANNEL_DURATION, checked live): 10..4294967295.
             dont_wait_for_ack: true asks the driver not to wait for the acknowledgment (NL80211_ATTR_DONT_WAIT_FOR_ACK): the kernel then gives no cookie and the op waits for no status. boolean; default false.
             dry_run: return the requests it would send (Reply.would_send) and send none.
@@ -765,7 +765,7 @@ class ClientIface(Namespace):
             a station interface whose link is down: rtl8814au.client().iface.send_frame('wlan0', 'd000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
                 -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a wait on a wiphy without off-channel transmit: rtl8814au.client().iface.send_frame('wlan0', 'd000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', wait_ms=20, allow='transmit')
-                -> raises Unsupported (hint: send on the interface's own channel: omit freq and wait_ms)
+                -> raises Unsupported (hint: omit wait_ms)
         """
         return self._run('iface.send_frame', {'ifname': ifname, 'frame': frame, 'freq': freq, 'wait_ms': wait_ms, 'dont_wait_for_ack': dont_wait_for_ack}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
@@ -2322,13 +2322,13 @@ class Interface(InterfaceBase):
         return self._run('iface.set_bitrates', {'ifname': self._subject, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
 
     def send_frame(self, frame: str, *, freq: int | None = None, wait_ms: int | None = None, dont_wait_for_ack: bool = False, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
-        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie cfg80211 gave the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
+        """Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie the kernel's reply names for the frame and its TX status (acked or not) as the driver reported it, within the call's timeout.
 
         Op iface.send_frame. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: no. Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
 
         Args:
             frame: The management frame as the hex text of its bytes, without its FCS, sent as it is. Only its first two octets are read, to check its type and subtype against the wiphy's TX frame types. string.
-            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's is off-channel transmit. Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            freq: The frequency to send on, in MHz; by default the one the interface operates on, and none (the driver's current channel) when the interface reports none. A frequency other than the interface's goes with OFFCHANNEL_TX_OK where the wiphy advertises off-channel transmit, and alone where it does not (the driver answers it). Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
             wait_ms: How long to stay on the frequency after the frame, in ms (NL80211_ATTR_DURATION); only on a wiphy that advertises off-channel transmit. integer; set by the SDK (NL80211_MIN_REMAIN_ON_CHANNEL_TIME is the kernel's floor; the ceiling is the wiphy's MAX_REMAIN_ON_CHANNEL_DURATION, checked live): 10..4294967295.
             dont_wait_for_ack: true asks the driver not to wait for the acknowledgment (NL80211_ATTR_DONT_WAIT_FOR_ACK): the kernel then gives no cookie and the op waits for no status. boolean; default false.
             dry_run: return the requests it would send (Reply.would_send) and send none.
@@ -2358,7 +2358,7 @@ class Interface(InterfaceBase):
             a station interface whose link is down: Interface('wlan0').send_frame('d000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', allow='transmit')
                 -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a wait on a wiphy without off-channel transmit: Interface('wlan0').send_frame('d000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee', wait_ms=20, allow='transmit')
-                -> raises Unsupported (hint: send on the interface's own channel: omit freq and wait_ms)
+                -> raises Unsupported (hint: omit wait_ms)
         """
         return self._run('iface.send_frame', {'ifname': self._subject, 'frame': frame, 'freq': freq, 'wait_ms': wait_ms, 'dont_wait_for_ack': dont_wait_for_ack}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 

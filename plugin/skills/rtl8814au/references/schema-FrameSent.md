@@ -20,7 +20,7 @@ Parent skill: rtl8814au
       ]
     },
     "cookie": {
-      "description": "the cookie cfg80211 gave the frame, null when no status was requested",
+      "description": "the cookie the kernel's reply names for the frame (drawn by cfg80211, or by the driver on older kernels), null when no status was requested",
       "minimum": 0,
       "type": [
         "integer",
