@@ -45,7 +45,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "2.4",
+  "catalog": "2.5",
   "major": 1,
   "minor": 6,
   "package": "1.2.4",
