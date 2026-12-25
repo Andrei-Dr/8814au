@@ -7,14 +7,48 @@
 # the queues come on. For an interface that was down (or never brought up)
 # that left the chip powered and receiving and the driver believing it open
 # while the kernel showed it down. Such an interface is left as after probe:
-# unloaded, and the next `ip link set up` runs the bring-up. A monitor vif
-# of an interface that is down takes no frames and powers nothing
-# (rtw_cfg80211_monitor_if_open()), so the interface's own state decides.
+# unloaded, and the next `ip link set up` runs the bring-up.
+#
+# "Down" is asked of the device, not of the one interface: a monitor vif
+# that came up while its interface was up goes on taking frames after the
+# interface goes down (a close does not unload the chip), and so does another
+# interface of the device. With any netdev of the device running the
+# bring-up runs, as it always did; an interface that is itself down then
+# gets back the marks its close had left before the suspend (the close and
+# the resume set them by one function), its carrier off and its queue
+# stopped (tools/resume-down-test).
 
-rule a system resume brings up only an interface the kernel has up: one that was down stays unloaded, as after probe
+rule a system resume brings up only a device the kernel has a netdev up on: one with every netdev down stays unloaded, as after probe
 in os_dep/linux/os_intfs.c rtw_resume_process_normal
-guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before pm_netdev_open\(pnetdev, _TRUE\)
-guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_netif_caron_qstart\(padapter\);
-guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_resume_process_normal\(padapter\);
-order rtw_clr_surprise_removed\(padapter\); => if \(!netif_running\(pnetdev\)\) \{
+guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before pm_netdev_open\(pnetdev, _TRUE\)
+guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_netif_caron_qstart\(padapter\);
+guard if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_resume_process_normal\(padapter\);
+order rtw_clr_surprise_removed\(padapter\); => if \(!rtw_dev_netdev_runs\(psdpriv\)\) \{
 count 1 netif_running\(
+count 1 rtw_dev_netdev_runs\(
+
+rule an interface that is down at a resume that brings the chip up for another netdev is left closed: its marks, carrier and queue as its close left them
+in os_dep/linux/os_intfs.c rtw_resume_process_normal
+guard if \(netif_running\(pnetdev\)\) \{ => rtw_mi_netif_caron_qstart\(padapter\);
+count 1 ^rtw_mi_netif_caron_qstart\(padapter\);$
+order if \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{ => if \(netif_running\(pnetdev\)\) \{ => rtw_netdev_mark_closed\(padapter\); => rtw_netif_carrier_off\(pnetdev\); => rtw_netif_stop_queue\(pnetdev\); => rtw_mi_buddy_netif_caron_qstart\(padapter\); => rtw_mi_resume_process_normal\(padapter\);
+count 1 ^rtw_netdev_mark_closed\(padapter\);$
+never net_closed =
+never netif_up =
+
+rule a close and the resume mark an interface closed by one function
+in os_dep/linux/os_intfs.c netdev_close
+count 1 ^rtw_netdev_mark_closed\(padapter\);$
+never net_closed =
+never netif_up =
+order rtw_mon_ampdu_new_session\(&padapter->recvpriv\); => rtw_netdev_mark_closed\(padapter\); => pmlmepriv->LinkDetectInfo.bBusyTraffic = _FALSE;
+
+rule the marks of a closed interface
+in os_dep/linux/os_intfs.c rtw_netdev_mark_closed
+count 1 ^padapter->net_closed = _TRUE;$
+count 1 ^padapter->netif_up = _FALSE;$
+
+rule a device runs when any of its interfaces or a monitor vif of one runs
+in os_dep/linux/os_intfs.c rtw_dev_netdev_runs
+guard if \(dvobj->padapters\[i\] && rtw_os_mon_ifaces_up\(dvobj->padapters\[i\]\)\) => return true;
+count 1 ^return false;$
