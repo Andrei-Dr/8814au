@@ -1,0 +1,4 @@
+mgmt_tx_write_test
+gen/
+*.dSYM/
+mutant.*/
