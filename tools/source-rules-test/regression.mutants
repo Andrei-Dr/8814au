@@ -6461,10 +6461,14 @@ mutant regression 3410 (scan-abort.rules): the wait does not tell the command th
 file core/rtw_mlme.c
 perl s/bool on_cmd_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;/bool on_cmd_thread = false;/
 
-mutant regression 3411 (scan-abort.rules): the BSS start waits out a survey on the thread that runs its steps: the whole scan timeout, every command held back
+mutant regression 3411 (scan-abort.rules): the BSS start resumes the beacon with no wait for a survey that another thread could have waited out
 file core/rtw_ap.c
-perl s/rtw_scan_wait_completed_or_end\(padapter\);/rtw_scan_wait_completed(padapter);/
+perl s/\trtw_scan_wait_completed\(padapter\);\n\n\t_rtw_iface_undersurvey_chk/\t_rtw_iface_undersurvey_chk/
 
-mutant regression 3412 (scan-abort.rules): the BSS start cuts a survey short where it can wait it out
+mutant regression 3412 (scan-abort.rules): the BSS start, or a channel change the driver makes by itself, cuts short a scan that was asked for: it is answered aborted, not complete
+file core/rtw_ap.c
+perl s/\trtw_scan_wait_completed\(padapter\);\n\n\t_rtw_iface_undersurvey_chk/\trtw_scan_abort(padapter);\n\n\t_rtw_iface_undersurvey_chk/
+
+mutant regression 3413 (scan-abort.rules): a wait for the survey's end raises the abort
 file core/rtw_mlme.c
-perl s/\tif \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\)\n\t\trtw_scan_abort\(adapter\);\n\telse\n\t\trtw_scan_wait_completed\(adapter\);/\trtw_scan_abort(adapter);/
+perl s/_rtw_wait_scan_done\(adapter, _FALSE, ss->scan_timeout_ms\);/_rtw_wait_scan_done(adapter, _TRUE, ss->scan_timeout_ms);/
