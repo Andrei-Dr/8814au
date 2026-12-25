@@ -349,6 +349,8 @@ def recipes():
          {'ifname': IF, 'path': '/var/tmp/capture.pcapng', 'duration_ms': 10000}, (), 'wrong_state'),
         ('iface.send_frame', 'a monitor interface', fake.with_frame_types(lone()),
          {'ifname': IF, 'frame': OPAQUE_FRAME}, ('transmit',), 'wrong_state'),
+        ('iface.send_frame', 'a station interface whose link is down', down(fake.with_frame_types(station(lone()))),
+         {'ifname': IF, 'frame': OPAQUE_FRAME}, ('transmit',), 'wrong_state'),
         ('iface.send_frame', 'a wait on a wiphy without off-channel transmit', fake.with_frame_types(station(lone())),
          {'ifname': IF, 'frame': OPAQUE_FRAME, 'wait_ms': 20}, ('transmit',), 'unsupported'),
         ('monitor.inject', 'on a station interface', station(lone()), {'ifname': IF, 'frames': [PROBE_FRAME]},
