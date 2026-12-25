@@ -28,9 +28,9 @@ check: $(OUT)
 $(OUT): main.c shim.h $(EXTRACTS)
 	$(CC) $(CFLAGS) -o $@ main.c
 
-# five functions, in the order the file has them
+# six functions, in the order the file has them
 wait_extract.h: $(CORE)/rtw_mlme.c
-	awk '/^(static u32 _rtw_wait_scan_done|void rtw_scan_wait_completed|u32 rtw_scan_abort_timeout|void rtw_scan_abort_no_wait|void rtw_scan_abort)\(/ { p = 1; n++ } p { print } p && /^}/ { p = 0 } END { exit n == 5 ? 0 : 1 }' $< > $@ || \
+	awk '/^(static u32 _rtw_wait_scan_done|void rtw_scan_wait_completed|u32 rtw_scan_abort_timeout|void rtw_scan_abort_no_wait|void rtw_scan_abort|void rtw_scan_wait_completed_or_end)\(/ { p = 1; n++ } p { print } p && /^}/ { p = 0 } END { exit n == 6 ? 0 : 1 }' $< > $@ || \
 		{ echo "$@: the abort and wait functions not found in $<"; rm -f $@; exit 1; }
 
 hdl_extract.h: $(CORE)/rtw_mlme_ext.c

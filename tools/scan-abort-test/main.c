@@ -434,6 +434,27 @@ int main(void)
 	advance(SURVEY_TO * N_CH + 50);
 	CHECK("the survey visits every channel and is answered complete", visits == N_CH && answers == 1 && !last_aborted && !under_survey());
 
+	reset("the BSS start's wait on the command thread");
+	start_survey(0);
+	advance(30);
+	caller_is_cmd_thread = true;
+	t0 = now;
+	rtw_scan_wait_completed_or_end(&adapter);
+	CHECK("it does not sleep", now == t0);
+	CHECK("the survey is told to end", under_survey() && e->scan_abort);
+	caller_is_cmd_thread = false;
+	advance(1);
+	CHECK("the survey ends with the next command", !under_survey() && e->scan_state == SCAN_DISABLE && visits == 1);
+	CHECK("answered once, aborted", answers == 1 && indications == 1 && last_aborted);
+
+	reset("the BSS start's wait off the command thread");
+	start_survey(0);
+	advance(30);
+	t0 = now;
+	rtw_scan_wait_completed_or_end(&adapter);
+	CHECK("the survey is waited out", !under_survey() && now > t0 && visits == N_CH);
+	CHECK("answered once, complete", answers == 1 && indications == 1 && !last_aborted);
+
 	reset("abort on the command thread of a device that cannot run");
 	start_survey(5000);
 	advance(1000);

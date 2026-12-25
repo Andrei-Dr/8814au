@@ -1964,7 +1964,8 @@ update_beacon:
 		#endif
 	}
 
-	rtw_scan_wait_completed(padapter);
+	/* the start is a command: its thread cannot wait out a survey, it ends it */
+	rtw_scan_wait_completed_or_end(padapter);
 
 	_rtw_iface_undersurvey_chk(__func__, padapter);
 	/* send beacon */

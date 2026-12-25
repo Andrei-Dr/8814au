@@ -2180,6 +2180,8 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 	u32 pass_ms;
 	struct mlme_priv *pmlmepriv = &(adapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(adapter->mlmeextpriv);
+	/* as rtw_cmd_wait() tells it */
+	bool on_cmd_thread = GET_PRIMARY_ADAPTER(adapter)->cmdThread == current;
 
 	start = rtw_get_current_time();
 
@@ -2203,6 +2205,15 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 		 */
 		if (_TRUE == abort && pmlmeext->scan_abort)
 			kick_survey_timer(pmlmeext);
+
+		/*
+		 * The command thread runs the survey's steps and its end: a
+		 * sleep here waits for what only the sleeper can move, and
+		 * always the whole wait. It does not wait; what follows is
+		 * what followed a wait that ran out.
+		 */
+		if (on_cmd_thread)
+			break;
 
 		RTW_INFO(FUNC_NDEV_FMT"fw_state=_FW_UNDER_SURVEY!\n", FUNC_NDEV_ARG(adapter->pnetdev));
 		rtw_msleep_os(20);
@@ -2264,6 +2275,21 @@ void rtw_scan_abort_no_wait(_adapter *adapter)
 void rtw_scan_abort(_adapter *adapter)
 {
 	rtw_scan_abort_timeout(adapter, 200);
+}
+
+/*
+ * For a caller that goes on whether or not the survey is over and needs no
+ * result of it (the BSS start, which puts the beacon on the air). Off the
+ * command thread the survey is waited out, as rtw_scan_wait_completed() does.
+ * The command thread cannot wait it out: there the survey is told to end,
+ * which it does at its next command, and the caller goes on at once.
+ */
+void rtw_scan_wait_completed_or_end(_adapter *adapter)
+{
+	if (GET_PRIMARY_ADAPTER(adapter)->cmdThread == current)
+		rtw_scan_abort(adapter);
+	else
+		rtw_scan_wait_completed(adapter);
 }
 
 /*
