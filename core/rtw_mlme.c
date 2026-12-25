@@ -2197,9 +2197,11 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 		 * The survey reads the flag when its timer fires, which is a
 		 * whole dwell away: the step that waits is taken now. On every
 		 * turn, because a step that was running when the flag went up
-		 * arms its dwell after it.
+		 * arms its dwell after it. Only while the flag is up: once the
+		 * survey has read it, a survey asked for since is not this
+		 * abort's.
 		 */
-		if (_TRUE == abort)
+		if (_TRUE == abort && pmlmeext->scan_abort)
 			kick_survey_timer(pmlmeext);
 
 		RTW_INFO(FUNC_NDEV_FMT"fw_state=_FW_UNDER_SURVEY!\n", FUNC_NDEV_ARG(adapter->pnetdev));

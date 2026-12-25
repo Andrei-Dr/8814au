@@ -126,6 +126,9 @@ static void model_survey_step(_adapter *a, struct sitesurvey_parm *parm)
 		hook(a);
 	}
 	set_survey_timer(e, ss->duration ? ss->duration : SURVEY_TO);
+	/* as the SCAN_PROCESS arm of sitesurvey_cmd_hdl() does after it arms the dwell */
+	if (e->scan_abort)
+		kick_survey_timer(e);
 }
 
 static void model_survey_done(_adapter *a)
@@ -302,6 +305,28 @@ int main(void)
 	CHECK("answered once, aborted", answers == 1 && last_aborted && answered_alive == 0);
 	advance(20000);
 	CHECK("no second survey", starts == 1 && visits == 1);
+
+	reset("abort without a wait that lands inside a step");
+	mid_step = abort_no_wait_hook;
+	start_survey(5000);
+	advance(2);
+	CHECK("the survey has ended", !under_survey() && e->scan_state == SCAN_DISABLE);
+	CHECK("answered once, aborted", answers == 1 && last_aborted && answered_alive == 0);
+	advance(20000);
+	CHECK("no second survey", starts == 1 && visits == 1);
+
+	reset("a long wait does not cut the survey after the one it aborted");
+	start_survey(5000);
+	advance(1000);
+	on_cmd_thread = true;
+	rtw_scan_abort_no_wait(&adapter);
+	advance(1);
+	on_cmd_thread = false;
+	drain();
+	CHECK("the first survey has ended", !under_survey() && answers == 1);
+	start_survey(5000);
+	pass = rtw_scan_abort_timeout(&adapter, 0);
+	CHECK("that abort ended the second at once or left its flag", pass <= 20);
 
 	reset("abort after the timer has queued the step");
 	start_survey(5000);

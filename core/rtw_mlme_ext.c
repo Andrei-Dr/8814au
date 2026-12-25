@@ -17771,6 +17771,13 @@ operation_by_state:
 			rtw_noise_measure(padapter, scan_ch, _FALSE, 0, scan_ms / 2);
 #endif
 		set_survey_timer(pmlmeext, scan_ms);
+		/*
+		 * An abort raised while this step ran found no timer to bring
+		 * forward. Checked after the arm, not before: whichever of the
+		 * two comes second finds the timer armed.
+		 */
+		if (pmlmeext->scan_abort)
+			kick_survey_timer(pmlmeext);
 		break;
 	}
 
