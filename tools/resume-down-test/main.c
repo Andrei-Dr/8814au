@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Which interfaces a system resume brings up: see the Makefile. The open
+ * here leaves what _netdev_open() leaves on the interface it is given: marked
+ * open to the driver, carrier on, queue awake, and the chip brought up when
+ * the adapter was unloaded.
+ */
+#include <signal.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef unsigned char u8;
+#define _TRUE 1
+#define _FALSE 0
+#define _SUCCESS 1
+#define CONFIG_IOCTL_CFG80211
+#define RTW_MON_FCSFAIL_IF 1u
+#define RTW_MON_FCSFAIL_VIF 2u
+
+struct net_device { bool running, carrier, queue_on; };
+struct pwrctrl_priv { u8 bkeepfwalive; };
+struct debug_priv { int dbg_resume_error_cnt; };
+typedef struct _ADAPTER _adapter;
+struct dvobj_priv {
+	struct debug_priv drv_dbg;
+	_adapter *padapters[2];
+	int iface_nums;
+	struct pwrctrl_priv pwr;
+};
+struct _ADAPTER {
+	struct net_device *pnetdev;
+	struct dvobj_priv *dvobj;
+	int net_closed;
+	u8 netif_up;
+	u8 bup;
+	int pid[3];
+	bool mon_vif_running;
+};
+
+#define adapter_to_pwrctl(a) (&(a)->dvobj->pwr)
+#define adapter_to_dvobj(a) ((a)->dvobj)
+#define RTW_INFO(...) do {} while (0)
+#define RTW_PRINT(...) do {} while (0)
+#define FUNC_ADPT_FMT "%s"
+#define FUNC_ADPT_ARG(a) "x"
+#define READ_ONCE(x) (x)
+#define rcu_read_lock() do {} while (0)
+#define rcu_read_unlock() do {} while (0)
+#define netif_running(d) ((d)->running)
+
+static int bringups, opens, roams;
+
+static bool rtw_cfg80211_mon_vif_running(_adapter *a) { return a->mon_vif_running; }
+static void rtw_clr_surprise_removed(_adapter *a) { (void)a; }
+static void rtw_hal_disable_interrupt(_adapter *a) { (void)a; }
+static void rtw_mi_reset_drv_sw(_adapter *a) { (void)a; }
+static void rtw_signal_process(int pid, int sig) { (void)pid; (void)sig; }
+static void rtw_mi_resume_process_normal(_adapter *a) { (void)a; roams++; }
+static void rtw_netif_carrier_off(struct net_device *d) { d->carrier = false; }
+static void rtw_netif_stop_queue(struct net_device *d) { d->queue_on = false; }
+
+static void caron(_adapter *a, bool buddy_only)
+{
+	struct dvobj_priv *dv = a->dvobj;
+	int i;
+
+	for (i = 0; i < dv->iface_nums; i++) {
+		if (buddy_only && dv->padapters[i] == a)
+			continue;
+		dv->padapters[i]->pnetdev->carrier = true;
+		dv->padapters[i]->pnetdev->queue_on = true;
+	}
+}
+static u8 rtw_mi_netif_caron_qstart(_adapter *a) { caron(a, false); return _TRUE; }
+static u8 rtw_mi_buddy_netif_caron_qstart(_adapter *a) { caron(a, true); return _TRUE; }
+
+/* _netdev_open() of the interface it is given, whatever the kernel's state of it */
+static int pm_netdev_open(struct net_device *d, u8 normal)
+{
+	_adapter *a = NULL;
+	static _adapter *all[2];
+	extern _adapter *the_primary;
+
+	(void)normal; (void)all;
+	a = the_primary;
+	opens++;
+	a->netif_up = _TRUE;
+	if (!a->bup) {
+		bringups++;
+		a->bup = _TRUE;
+	}
+	a->net_closed = _FALSE;
+	d->carrier = true;
+	d->queue_on = true;
+	return 0;
+}
+_adapter *the_primary;
+
+#include "extract.h"
+
+static int fails;
+#define CHECK(c, what) do { if (!(c)) { fails++; printf("FAIL %s: %s\n", name, what); } } while (0)
+
+struct rig {
+	struct dvobj_priv dv;
+	_adapter a[2];
+	struct net_device nd[2];
+};
+
+/* a device after a suspend that unloaded it; interface 0 closed by netdev_close() unless it runs */
+static void rig_init(struct rig *r, int ifaces, bool main_up, bool vif_up, bool second_up)
+{
+	int i;
+
+	memset(r, 0, sizeof(*r));
+	r->dv.iface_nums = ifaces;
+	for (i = 0; i < ifaces; i++) {
+		r->dv.padapters[i] = &r->a[i];
+		r->a[i].pnetdev = &r->nd[i];
+		r->a[i].dvobj = &r->dv;
+		r->a[i].net_closed = _TRUE;
+	}
+	r->nd[0].running = main_up;
+	r->a[0].netif_up = main_up;
+	r->a[0].net_closed = !main_up;
+	r->a[0].mon_vif_running = vif_up;
+	if (ifaces > 1)
+		r->nd[1].running = second_up;
+	the_primary = &r->a[0];
+	bringups = opens = roams = 0;
+}
+
+static void closed_as_before(const char *name, struct rig *r)
+{
+	CHECK(bringups == 1, "the chip is not brought up under the running netdev");
+	CHECK(r->a[0].bup == _TRUE, "the adapter is not loaded");
+	CHECK(r->a[0].netif_up == _FALSE, "netif_up is not what it was before the suspend");
+	CHECK(r->a[0].net_closed == _TRUE, "net_closed is not what it was before the suspend");
+	CHECK(!r->nd[0].carrier, "the carrier of the down interface is on");
+	CHECK(!r->nd[0].queue_on, "the queue of the down interface is started");
+	CHECK(roams == 1, "the interfaces' resume step did not run");
+}
+
+int main(void)
+{
+	struct rig r;
+	const char *name;
+
+	name = "all down";
+	rig_init(&r, 1, false, false, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	CHECK(opens == 0 && bringups == 0, "a device with no running netdev is brought up");
+	CHECK(r.a[0].netif_up == _FALSE && r.a[0].net_closed == _TRUE && !r.a[0].bup, "its marks changed");
+	CHECK(!r.nd[0].carrier && !r.nd[0].queue_on, "its carrier or queue came on");
+
+	name = "main up";
+	rig_init(&r, 1, true, false, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	CHECK(bringups == 1 && r.a[0].bup, "the chip is not brought up");
+	CHECK(r.a[0].netif_up == _TRUE && r.a[0].net_closed == _FALSE, "the interface is not marked open");
+	CHECK(r.nd[0].carrier && r.nd[0].queue_on, "its carrier and queue are not on");
+	CHECK(roams == 1, "the interfaces' resume step did not run");
+
+	name = "main up, vif up";
+	rig_init(&r, 1, true, true, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	CHECK(bringups == 1 && r.a[0].netif_up == _TRUE && r.a[0].net_closed == _FALSE, "not brought up and open");
+	CHECK(r.nd[0].carrier && r.nd[0].queue_on, "its carrier and queue are not on");
+
+	name = "main down, monitor vif up";
+	rig_init(&r, 1, false, true, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	closed_as_before(name, &r);
+
+	name = "primary down, second interface up";
+	rig_init(&r, 2, false, false, true);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	closed_as_before(name, &r);
+	CHECK(r.nd[1].carrier && r.nd[1].queue_on, "the running interface's carrier and queue are not on");
+
+	name = "two interfaces, all down";
+	rig_init(&r, 2, false, false, false);
+	CHECK(rtw_resume_process_normal(&r.a[0]) == _SUCCESS, "the resume failed");
+	CHECK(opens == 0 && bringups == 0, "a device with no running netdev is brought up");
+
+	if (fails) {
+		printf("resume-down: %d checks FAILED\n", fails);
+		return 1;
+	}
+	printf("resume-down: 6 cases passed\n");
+	return 0;
+}
