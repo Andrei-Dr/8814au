@@ -147,3 +147,20 @@ count 1 chbw_pend
 rule the floor of a pending switch counts one tick of the slowest clock a build can have (HZ 100, 10 ms); a slower tick is refused at compile time next to the constant (proved by tools/bcn-confirm-test make hz-refusal)
 in include/rtw_bcn_confirm.h
 count 1 ^#define RTW_CSA_CLOCK_STEP_MS 10$
+
+rule the DTIM period a station dump reports is of a beacon judged this link's: reading a beacon's keys stores none, the join's beacon gives it or clears it, a later beacon gives it only past the channel and width checks, and a disconnect clears it
+in core/rtw_wlan_util.c rtw_get_bcn_keys
+never ->dtim = |\.dtim =
+call \*dtim = elems\.tim\[1\]; inside if \(elems\.tim && elems\.tim_len >= 2\) \{
+in core/rtw_wlan_util.c rtw_check_bcn_info
+order if \(recv_beacon\.ch != pmlmeext->cur_channel\) => ret = -1; => if \(dtim\)
+guard if \(dtim\) => pmlmeext->dtim = dtim;
+in core/rtw_wlan_util.c
+count 1 ->dtim = |\.dtim =
+in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
+need ^u8 dtim = 0;$
+need ^padapter->mlmeextpriv\.dtim = dtim;$
+in core/rtw_mlme_ext.c rtw_mlmeext_disconnect
+need ^pmlmeext->dtim = 0;$
+in core/rtw_mlme_ext.c
+count 2 ->dtim = |\.dtim =
