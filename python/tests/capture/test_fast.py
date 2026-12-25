@@ -509,6 +509,10 @@ class ItsOwn(unittest.TestCase):
         gc.collect()
         gc.disable()
         self.addCleanup(gc.enable)
+        # a full collection empties the interpreter's free lists; refill them before the count, or the count
+        # holds them (a fixed number of blocks that does not depend on the frames: +122 on 3.14, +18 on 3.11)
+        for _ in range(50):
+            round()
         before = sys.getallocatedblocks()
         for _ in range(3000):
             round()
