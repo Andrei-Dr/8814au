@@ -42,6 +42,7 @@ typedef struct {
 struct sitesurvey_parm {
 	int scan_mode;
 	u16 duration;
+	u16 meas_duration;	/* include/rtw_cmd.h: rtw_sitesurvey_cmd()'s timeout estimate reads it */
 };
 
 struct cmd_obj {
