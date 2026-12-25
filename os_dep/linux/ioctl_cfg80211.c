@@ -5861,7 +5861,12 @@ inline bool rtw_cfg80211_pwr_mgmt(_adapter *adapter)
 	return rtw_wdev_priv->power_mgmt;
 }
 
-/* whether the build has power save to apply: LPS, the only one a station's power save state drives */
+/*
+ * whether the build has power save to apply: LPS, the only one a station's
+ * power save state drives. It decides the default the wiphy advertises, never
+ * the answer to a request: cfg80211_rtw_set_power_mgmt() takes "on" in every
+ * build
+ */
 static bool rtw_cfg80211_has_lps(void)
 {
 #ifdef CONFIG_LPS
@@ -5880,14 +5885,6 @@ static int cfg80211_rtw_set_power_mgmt(struct wiphy *wiphy,
 
 	/* power save is a station's, toward its AP: the vif has none, and must not set the interface's */
 	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
-		return -EOPNOTSUPP;
-
-	/*
-	 * cfg80211 keeps what the driver takes and answers GET_POWER_SAVE from
-	 * it: without LPS nothing puts the radio to sleep, so "on" is refused
-	 * and the state the kernel reports stays the radio's ("off").
-	 */
-	if (enabled && !rtw_cfg80211_has_lps())
 		return -EOPNOTSUPP;
 
 	RTW_INFO(FUNC_NDEV_FMT" enabled:%u, timeout:%d\n", FUNC_NDEV_ARG(ndev),
