@@ -583,6 +583,9 @@ mutant "a catalog change moves an op file, the manifest not regenerated" api/ope
 mutant_new "a file in the skill the manifest cannot list" skills/rtl8814au/notes.txt 'a note
 ' \
 	'docs: skills/rtl8814au/notes.txt: the skill holds only SKILL.md, references/<name>.md and manifest.json'
+mutant "a namespace file a release served is split away" tools/api-manifest/kept-refs.json \
+	's/"station": \["station\.list"\]//' \
+	'docs: skills/rtl8814au/references/op-station.md: served by release v'
 
 # C12, C13: the skill's structure, read from disk
 mutant "a reference grows over 200 lines" skills/rtl8814au/references/op-manifest.md \

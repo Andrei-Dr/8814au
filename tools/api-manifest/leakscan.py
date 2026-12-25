@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Rule C7: the SDK's netlink fixtures and goldens carry nothing from the machine that recorded them.
+"""Rule C7: the SDK's netlink fixtures and goldens, and the hand-written docs, carry nothing from the machine
+that recorded or wrote them.
 
 Fixtures and goldens (the directories named by "scan" in leakscan.json) are
 JSON. Every object with a "cmd" naming an nl80211 command and an "attrs"
@@ -32,6 +33,11 @@ and the MAC header only, scrubber addresses). An object with "module",
 "parameters" and "usb" is a snapshot of the module's files (Scanner._files:
 the USB ids and speed only, no country code but ZZ).
 
+The trees and files named by "docs" (the docs, the skill, the READMEs; one absent
+from a checkout is skipped) get the same text scan line by line, without the
+bare hex rule: a doc quotes hashes, API ids and element hex on purpose. A
+binary file there is named, since the text scan cannot read it.
+
 This walker shares no code with the SDK's own scrubber on purpose: the scan is
 an independent check of what the recorder wrote. Standard library only.
 """
@@ -57,6 +63,9 @@ COUNTRY = re.compile(r'^[A-Za-z]{2}$')
 HEX_RUN = re.compile(r'(?<![0-9A-Fa-f])[0-9A-Fa-f]{12,}(?![0-9A-Fa-f])')
 MAC_OK = re.compile(r'^(?:02[:-]00[:-]00[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}'
                     r'|(?:ff[:-]){5}ff|(?:00[:-]){5}00)$', re.I)
+# in a doc only: the IPv4 blocks RFC 5737 reserves for documentation (TEST-NET-1, -2, -3) and loopback (an example
+# talking to a local service), no machine's address
+DOC_IP_OK = re.compile(r'^(?:(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$')
 
 
 class PolicyError(Exception):
@@ -98,13 +107,25 @@ class Scanner:
         self.frames = 0
 
     # -- text -----------------------------------------------------------------
-    def scan_text(self, text, where, key=None):
+    @staticmethod
+    def _rules(text, where, doc):
         out = []
         for what, rx in TEXT_RULES:
             for m in rx.finditer(text):
                 if what == 'a MAC address' and MAC_OK.match(m.group(0)):
                     continue
+                if doc and what == 'an IPv4 address' and DOC_IP_OK.match(m.group(0)):
+                    continue
                 out.append('%s: %s %r' % (where, what, m.group(0)))
+        return out
+
+    def scan_doc_text(self, text, where):
+        """A line of a hand-written doc: the address, host and path rules (an RFC 5737 documentation address
+        passes); not the bare hex rule, since a doc quotes hashes, API ids and element hex on purpose."""
+        return self._rules(text, where, True)
+
+    def scan_text(self, text, where, key=None):
+        out = self._rules(text, where, False)
         if key not in self.hex_keys:
             for m in HEX_RUN.finditer(text):
                 out.append('%s: a bare hex run outside a decoded netlink message %r' % (where, m.group(0)[:24]))
@@ -386,8 +407,26 @@ def scan_tree(root):
                         continue
                     for i, line in enumerate(lines, 1):
                         out += s.scan_text(line, '%s:%d' % (rel, i))
-    return out, '%d files, %d netlink messages, %d attributes decoded, %d frames, nothing leaks' % (
-        files, s.messages, s.attrs, s.frames)
+    docs = 0
+    for top in policy.get('docs', ()):
+        base = os.path.join(root, top)
+        # __pycache__: the bytecode running an example leaves behind, never a doc and never committed
+        paths = [base] if os.path.isfile(base) else sorted(
+            os.path.join(d, n) for d, _, names in os.walk(base) for n in names
+            if '__pycache__' not in os.path.relpath(d, base).split(os.sep))
+        for p in paths:
+            rel = os.path.relpath(p, root)
+            docs += 1
+            try:
+                with open(p, encoding='utf-8') as f:
+                    lines = f.read().splitlines()
+            except UnicodeDecodeError:
+                out.append('%s: a binary file in a docs tree: the text scan cannot read it' % rel)
+                continue
+            for i, line in enumerate(lines, 1):
+                out += s.scan_doc_text(line, '%s:%d' % (rel, i))
+    return out, '%d files, %d netlink messages, %d attributes decoded, %d frames, %d doc file%s, nothing leaks' % (
+        files, s.messages, s.attrs, s.frames, docs, '' if docs == 1 else 's')
 
 
 def main(argv=None):

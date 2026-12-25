@@ -4,8 +4,10 @@
 the signed rows decoded. counters.telemetry: the phydm tick's computed values, the same rows gathered with what the
 SDK derives from them."""
 import errno
+import math
+import time
 
-from .discovery import module_name
+from .discovery import Live, module_name
 from .errors import Rtl8814auError
 from .op_iface import _width
 from .op_station import station_dump
@@ -15,10 +17,10 @@ from .transport import TransportError
 LABELS = ('kind', 'scope', 'unit', 'domain')
 
 
-def _stats(ctx, i):
+def _stats(ctx, i, live=None):
     """(interface read, names, values): IFACE itself, or for a monitor vif (no ethtool ops of its own) the
-    adapter interface on the same wiphy that has them."""
-    live = ctx.live
+    adapter interface on the same wiphy that has them, as LIVE (default the call's view) lists them."""
+    live = live or ctx.live
     same = sorted((x for x in live.ifaces().values() if x['wiphy'] == i['wiphy']),
                   key=lambda x: (x['ifname'] != i['ifname'], x['ifindex']))
     for x in same:
@@ -52,6 +54,34 @@ def _tele_signed(facts, name, value):
     if value is None or not facts.get(name, {}).get('signed'):
         return value
     return value - (1 << 64) if value >= (1 << 63) else value
+
+
+Z = 1.96  # the 95 % interval of the head-loss estimate
+
+
+def head_loss(head, hit, orphan, orphan_burst):
+    """The share of A-MPDUs that lost their first MPDU (or its PHY status), from the deltas of the four
+    rx_mon_ampdu_* counters over one window. The trials are A-MPDUs, not MPDUs (the MPDUs of one A-MPDU fare
+    together): b = orphan_burst / n over n = head + orphan_burst, with its Wilson 95 % interval; at b = 0 the
+    interval's top is z^2 / (n + z^2), the most the share can be when none was seen. m, the MPDUs without a PHY
+    status of their own among all aggregated MPDUs counted, is a point estimate only. Both are lower bounds: two
+    runs in a row with one transmitter, rate and seed count as one, and an A-MPDU whose first MPDU was lost can
+    still match the one before it. Every ratio whose denominator is 0 is None, never a division error."""
+    n = head + orphan_burst
+    mpdus = head + hit + orphan
+    out = {'n': n, 'b': None, 'b_low': None, 'b_high': None, 'm': float(orphan) / mpdus if mpdus else None,
+           'mpdus_per_burst': None, 'reason': None}
+    if n == 0:
+        out['reason'] = ('no A-MPDU was counted in the window (no first MPDU and no run of unmatched MPDUs): the '
+                         'counters count only frames monitor mode delivers to the interface')
+        return out
+    b = float(orphan_burst) / n
+    z2 = Z * Z
+    center = (b + z2 / (2 * n)) / (1 + z2 / n)
+    half = Z * math.sqrt(b * (1 - b) / n + z2 / (4.0 * n * n)) / (1 + z2 / n)
+    out.update(b=b, b_low=max(0.0, center - half), b_high=min(1.0, center + half),
+               mpdus_per_burst=float(mpdus) / n)
+    return out
 
 
 @op('counters.read')
@@ -91,12 +121,94 @@ def counters_read(ctx, ifname, names=None, domain=None):
         if domain is not None and entry.get('domain') != domain:
             continue
         out.append(entry)
+    return {'read_from': src['ifname'], 'labeled': labeled, 'counters': out, 'epoch': _epoch(ctx, i, src)}
+
+
+def _epoch(ctx, i, src, live=None):
+    """The record the counters of SRC (the interface read for I) count in: the boot, the interface, the module and
+    the adapter's USB device, as LIVE (default the call's view) reports them. Two reads with one epoch count in one
+    record."""
+    live = live or ctx.live
     phy = live.wiphys().get(i['wiphy'], {}).get('NL80211_ATTR_WIPHY_NAME')
     boot = ctx.transport.read('/proc/sys/kernel/random/boot_id')
-    epoch = {'boot_id': boot.strip() if boot else None, 'ifindex': src['ifindex'],
-             'srcversion': live.module()['srcversion'], 'rtw_api': live.module()['rtw_api'],
-             'usb_devnum': _int(ctx.transport.read('/sys/class/ieee80211/%s/device/../devnum' % phy)) if phy else None}
-    return {'read_from': src['ifname'], 'labeled': labeled, 'counters': out, 'epoch': epoch}
+    return {'boot_id': boot.strip() if boot else None, 'ifindex': src['ifindex'],
+            'srcversion': live.module()['srcversion'], 'rtw_api': live.module()['rtw_api'],
+            'usb_devnum': _int(ctx.transport.read('/sys/class/ieee80211/%s/device/../devnum' % phy)) if phy else None}
+
+
+AMPDU = ('rx_mon_ampdu_head', 'rx_mon_ampdu_hit', 'rx_mon_ampdu_orphan', 'rx_mon_ampdu_orphan_burst')
+FILTER = ('mon_fcsfail_if', 'mon_fcsfail_vif')
+END_READ_MS = 500  # what the wait leaves of the call for the end read
+
+
+@op('counters.watch')
+def counters_watch(ctx, ifname, duration_ms, names=None):
+    live = ctx.live
+    i = live.iface(ifname)
+    if live.match() in ('absent', 'other_major'):
+        raise Rtl8814auError('unavailable', 'the module\'s counters are not labeled by this SDK\'s manifest (its API '
+                             'is %s): no kind tells a counter from a gauge, and the estimate needs their meaning'
+                             % (live.module()['rtw_api'] or 'not reported'),
+                             hint='counters.read reads them unlabeled')
+    facts = dict((c['name'], c) for c in ctx.manifest.counters['counters'])
+    src, have, values = _stats(ctx, i)
+    t0 = time.monotonic()
+    start = dict(zip(have, values))
+    epoch0 = _epoch(ctx, i, src)
+    if names is not None:
+        missing = sorted(set(names) - set(have))
+        if missing:
+            raise Rtl8814auError('not_found', 'the module has no counter %s' % ', '.join(missing),
+                                 hint='counters.read with no names lists every counter it has')
+        other = sorted(n for n in names if facts.get(n, {}).get('kind') != 'counter')
+        if other:
+            raise Rtl8814auError('invalid_argument', '%s %s no counter (kind counter in api/counters.json): a '
+                                 'delta means nothing for it' % (', '.join(other), 'is' if len(other) == 1 else 'are'),
+                                 hint='counters.read reads gauges and thresholds as they are now')
+    picked = [n for n in have if (n in names if names is not None else facts.get(n, {}).get('kind') == 'counter')]
+    left_ms = max(0, int((ctx.deadline - t0) * 1000) - END_READ_MS)
+    if left_ms < duration_ms:
+        ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms less what the '
+                            'end read needs; give a larger timeout_ms to watch longer' % (duration_ms, left_ms))
+        duration_ms = left_ms
+    time.sleep(duration_ms / 1000.0)
+    t1 = time.monotonic()
+    # the end read takes a fresh view, not the call's: that one caches the module and the interfaces, so a reload or
+    # a recreated interface inside the window would not show in the epoch
+    live1 = Live(ctx.transport, ctx.manifest, ctx.warnings)
+    i1 = live1.iface(ifname)
+    src1, have1, values1 = _stats(ctx, i1, live1)
+    end = dict(zip(have1, values1))
+    epoch1 = _epoch(ctx, i1, src1, live1)
+    why = None
+    if epoch1 != epoch0:
+        why = ('the epoch changed between the two reads (%s): the module reloaded, the interface was recreated or '
+               'the machine rebooted' % ', '.join(k for k in sorted(epoch0) if epoch0[k] != epoch1.get(k)))
+    else:
+        back = [n for n in have if facts.get(n, {}).get('kind') == 'counter' and n in end and end[n] < start[n]]
+        if back:
+            why = 'a counter went backward between the two reads: %s' % ', '.join(back)
+    counters = [{'name': n, 'unit': facts.get(n, {}).get('unit'), 'start': start[n], 'end': end.get(n),
+                 'delta': end[n] - start[n] if why is None and n in end else None} for n in picked]
+    gauges0, gauges1 = [start.get(n) for n in FILTER], [end.get(n) for n in FILTER]
+    known = None not in gauges0 + gauges1
+    flt = {'state': None if gauges1[0] is None else ('fcsfail' if gauges1[0] else 'default'),
+           'changed': (gauges0 != gauges1) if known else None,
+           'mon_fcsfail_if': gauges1[0], 'mon_fcsfail_vif': gauges1[1]}
+    absent = [n for n in AMPDU if n not in have or n not in end]
+    if absent:
+        loss = dict(head_loss(0, 0, 0, 0), n=None, reason='this module counts no %s (its live counters)'
+                    % ', '.join(absent))
+    elif why is not None:
+        loss = dict(head_loss(0, 0, 0, 0), n=None, reason='the window is not valid: %s' % why)
+    elif flt['changed']:
+        loss = dict(head_loss(0, 0, 0, 0), n=None, reason='the receive filter changed inside the window '
+                    '(mon_fcsfail_if or mon_fcsfail_vif): head and orphan count other things before and after')
+    else:
+        loss = head_loss(*[end[n] - start[n] for n in AMPDU])
+    loss['absent'] = absent
+    return {'read_from': src1['ifname'], 'elapsed_ms': int(round((t1 - t0) * 1000)), 'valid': why is None,
+            'invalid_reason': why, 'counters': counters, 'head_loss': loss, 'receive_filter': flt, 'epoch': epoch1}
 
 
 # the ethtool -S rows the phydm tick fills (include/rtw_phydm_tele.h): the names counters.telemetry gathers.

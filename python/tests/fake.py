@@ -831,7 +831,7 @@ class FakeTransport(Transport):
         it (with_stations), in its order, each with the STA_INFO attributes as given (a test gives exactly what the
         driver fills). The monitor vif's dump ends at once: cfg80211_rtw_dump_station answers -ENOENT for it."""
         if not dump:
-            raise AssertionError('fake: no recording of a GET_STATION of one peer and no model of it')
+            return self._get_one_station(attrs)
         n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
         self.model('station_dump')
         if i.get('vif'):
@@ -840,6 +840,19 @@ class FakeTransport(Transport):
                  'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
                            'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
                 for mac, info in self.w.get('stations', {}).get(n, {}).items()]
+
+    def _get_one_station(self, attrs):
+        """GET_STATION of one peer, NL80211_ATTR_MAC (owed: station_get): that peer's entry as the world gives it
+        (with_stations); ENOENT for a peer the interface does not have and on the monitor vif, as
+        cfg80211_rtw_get_station answers both."""
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('station_get')
+        info = self.w.get('stations', {}).get(n, {}).get(attrs.get('NL80211_ATTR_MAC'))
+        if i.get('vif') or info is None:
+            raise TransportError(errno.ENOENT, 'No such file or directory')
+        return [{'cmd': 'NL80211_CMD_NEW_STATION',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': attrs['NL80211_ATTR_MAC'],
+                           'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}]
 
     def _trigger_scan(self, attrs):
         """TRIGGER_SCAN (owed: scan_run) as nl80211_trigger_scan and cfg80211_rtw_scan answer it for the adapter's
@@ -1152,6 +1165,16 @@ class FakeTransport(Transport):
             names += ['mon_fcsfail_if', 'mon_fcsfail_vif']
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
+        reads = self.w.get('ethtool_reads')
+        if reads:
+            # read k of the module's counters answers reads[k] over the base rows (the last one from then on)
+            k = self.w['ethtool_read_count'] = self.w.get('ethtool_read_count', -1) + 1
+            for n, v in reads[min(k, len(reads) - 1)].items():
+                if n in names:
+                    values[names.index(n)] = v
+                else:
+                    names.append(n)
+                    values.append(v)
         return names, values
 
     def ethtool_drvinfo(self, ifname):
@@ -1532,6 +1555,13 @@ def with_bsses(w, ifname, bsses):
     """W whose IFNAME has BSSES (a list of NL80211_BSS_* attributes, as the codec decodes them) in its scan dump
     (owed: scan_dump): no scan dump was recorded yet."""
     w.setdefault('bsses', {})[ifname] = list(bsses)
+    return w
+
+
+def with_counter_reads(w, *reads):
+    """W whose ethtool -S answers READS in turn ({name: value} over the base rows; the last one from then on):
+    counters that move between two reads."""
+    w['ethtool_reads'] = list(reads)
     return w
 
 

@@ -27,10 +27,17 @@ def sample(name, schema):
 
 
 def extra_args(m):
-    """Required parameters are not always enough to reach the interface lookup: monitor.capture must carry a
-    bound too, adapter.set_wiphy_params a parameter (x-params-any-of is checked before the interface is named)."""
-    return {'monitor.capture': {'duration_ms': 1},
-            'adapter.set_wiphy_params': {'retry_short': 20}}.get(m['name'], {})
+    """Required parameters are not always enough to reach the interface lookup: the checks of the args alone come
+    before the interface is named, so monitor.capture must carry a bound too (x-params-any-of),
+    adapter.set_wiphy_params a parameter (x-params-any-of) and monitor.inject and monitor.exchange one source of
+    frames (their own check of their args)."""
+    if m['name'] == 'monitor.capture':
+        return {'duration_ms': 1}
+    if m['name'] == 'adapter.set_wiphy_params':
+        return {'retry_short': 20}
+    if m['name'] in ('monitor.inject', 'monitor.exchange'):
+        return {'frames': ['40003c00ffffffffffff020000000001020000000001' '0000']}     # a probe request
+    return {}
 
 
 def methods_taking(param):

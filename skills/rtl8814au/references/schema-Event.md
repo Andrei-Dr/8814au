@@ -19,17 +19,18 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "cmd": {
-      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link).",
+      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link; NL80211_CMD_GET_INTERFACE for channel, the dump the poll read).",
       "type": "string"
     },
     "data": {
       "$ref": "#/components/schemas/EventData"
     },
     "emitted_by": {
-      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender)",
+      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender), sdk_poll for channel: no message was sent, the SDK observed the change by polling",
       "enum": [
         "driver",
-        "kernel"
+        "kernel",
+        "sdk_poll"
       ]
     },
     "ifindex": {
@@ -58,10 +59,10 @@ Parent skill: rtl8814au
           "type": "null"
         }
       ],
-      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change); null for every other kind."
+      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change), the BSS the station was linked to (roam), the channel the poll had seen last (channel); null for every other kind."
     },
     "t_ms": {
-      "description": "Milliseconds from the opening of the subscription to reading this message.",
+      "description": "Milliseconds from the opening of the subscription to reading this message (for channel: to the poll that observed it).",
       "minimum": 0,
       "type": "integer"
     },

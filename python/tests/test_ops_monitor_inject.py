@@ -393,3 +393,18 @@ def test_the_hint_suggests_raising_only_if_the_device_allows_it_when_the_maximum
     assert 'ip link set wlan0 mtu 1501' in h, h
     assert 'only if the device allows it' in h and 'not reported' in h, h
     assert t.sent == []
+
+
+def test_the_frames_and_the_transmit_vector_are_parsed_once_per_call(monkeypatch):
+    # the binder's check of the args computes them; the op sends what it computed and parses nothing again
+    from rtl8814au import _inject
+    counts = {}
+    for name in ('parse_frames', 'check_tx_shape'):
+        def counted(*a, _real=getattr(_inject, name), _name=name, **kw):
+            counts[_name] = counts.get(_name, 0) + 1
+            return _real(*a, **kw)
+        monkeypatch.setattr(_inject, name, counted)
+    c, t = caller()
+    valid(inj(c, {'ifname': 'wlan0', 'frames': [PROBE, OTHER], 'tx': {'rate_kbps': 6000, 'no_ack': True}}))
+    assert t.sent[-1]['buffers'][1].endswith(bytes.fromhex(OTHER))
+    assert counts == {'parse_frames': 1, 'check_tx_shape': 1}

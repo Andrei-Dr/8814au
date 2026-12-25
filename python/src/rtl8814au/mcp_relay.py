@@ -2,295 +2,666 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The MCP relay: python -m rtl8814au mcp --remote TARGET [--remote-python PATH] [--profile core|full] [--timeout-ms N].
 
-A plain forwarder between this process's stdin and stdout and ONE long-lived `python -m rtl8814au mcp` server on
-a radio host, spawned lazily over ssh: `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o
-ServerAliveCountMax=4 TARGET PATH -m rtl8814au mcp --profile P --timeout-ms N`. Every client line goes to the
-child unchanged, every child line comes back unchanged, in order: the relay looks in a message only to track
-which ids are in flight, and never rewrites an id or a payload. The child's stderr goes to the relay's stderr.
+The MCP server (mcp.Server) runs here, on the host the relay runs on, and only the ops run on the radio host: the
+server's caller is a RemoteCaller, which sends each op over ONE long-lived ssh session to the radio host's
+endpoint (serve.py): `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 TARGET PATH -m
+rtl8814au serve`. The tools, the resources and their search, the prompts and the session prime are this host's
+own code over the same catalog, so every answer is byte for byte the one the server gives on the radio host; the
+radio host runs no MCP server and keeps its CPU for the ops.
 
-When the child dies (an ssh drop, the server exiting), every request still in flight gets a JSON-RPC error with
-its own id (-32000, retryable false): a tools/call is never resent, because running an op that may already have
-run is the caller's call. The next client request starts a new child: the relay replays ONLY the client's own
-initialize and notifications/initialized to it (swallowing the replayed initialize's answer, which the client
-already has), then forwards that request. A child that cannot start answers that request with the same error
-shape, "the radio host is unreachable". When the client's stdin closes, the child's stdin closes, the child is
-given timeout_ms / 1000 + 5 s to end (the server's own bound on any op it may still be answering, with a 5 s
-floor), and it is terminated if it does not; whatever answers the child already produced are still
-forwarded, every request still in flight gets its -32000 error, and the relay exits 0: a request the client
-sent never leaves this relay unanswered.
+Every session starts with the endpoint's hello: a radio host whose SDK version or catalog identity differs from
+this one is refused, naming both (at the start the relay exits 1 with the reason on stderr; met on a later
+session, the op answers a drift envelope). A radio host that cannot be reached answers each op an unavailable
+envelope; the tools, resources and prompts are still this host's.
 
-The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test
-seam that lets the child be the same server, or a recorder, with no network. Standard library only.
+A session that ends while an op is in flight (an ssh drop, the endpoint exiting) or gives no answer within the
+op's timeout_ms / 1000 + 5 s is discarded and the op answers an unavailable envelope saying its outcome is
+unknown: a write is never resent, because running an op that may already have run is the caller's call. A read
+(safety class read, side-effect free) is retried once on a fresh session after a drop, unless it names a file (a
+path or a pcap argument: a resent capture would meet the file the first one made); never after no answer in time,
+when it may still be running there. Two runs of one read never overlap: the first may still run there until its
+own timeout_ms after the drop, so the retry is sent only then, and only if its own timeout_ms still fits in the
+call after that. That one bound, timeout_ms / 1000 + 5 s, covers the whole call: a new session's hello, the
+answer and the retry; so only a read whose timeout_ms is well under 5 s is ever retried. The next op opens a new
+session. A new session whose hello the call's bound cut short is kept, not killed, and the next op reads its
+hello (within 30 s of its start), so a radio host whose endpoint starts slower than a short call is still reached.
+
+The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
+that lets the endpoint be a local process with no network.
 """
+import binascii
 import json
 import os
+import select
 import shlex
 import subprocess
 import sys
-import threading
+import time
 
-from .ops import DEFAULT_TIMEOUT_MS
+from .errors import Rtl8814auError
+from .ops import DEFAULT_TIMEOUT_MS, bind_call, error_envelope
+from .serve import encode    # the line's encoding of captured bytes (a pcap's frames, sent to the endpoint)
+from .transport import TransportError
 
 COMMAND_ENV = 'RTL8814AU_RELAY_COMMAND'
 DEFAULT_REMOTE_PYTHON = 'python3'
-GONE = 'the radio host connection ended; the request may or may not have run'
-UNREACHABLE = 'the radio host is unreachable'
-CLOSE_WAIT_SECONDS = 5  # the floor of the close grace, and what the shutdown of a relay without ops waits
+CLOSE_WAIT_SECONDS = 5  # the floor of the close grace, and the slack an answer gets past the op's timeout
+HELLO_SECONDS = 30      # a session's hello: ssh's own connect and the endpoint's start on a slow radio host
+UNREACHABLE = 'the radio host is unreachable: no session to its endpoint could be opened; nothing was sent'
+GONE = ('the radio host connection ended while %s was in flight: the outcome is unknown (it may or may not have '
+        'run) and it was not resent')
+GONE_READ = 'the radio host connection ended while %s was in flight, and again on the one retry of this read'
+GONE_UNSENT = ('the radio host connection ended while %s was in flight, and the one retry of this read was not sent: '
+               '%s')
+LATE = ('the radio host gave no answer to %s within its timeout_ms + 5 s: the session was closed; the outcome is '
+        'unknown (it may or may not have run) and it was not resent')
+OVERLONG = ('the radio host sent a line longer than %s bytes while %s was in flight: the session was closed; the '
+            'outcome is unknown (it may or may not have run) and it was not resent')
+MALFORMED = ('the radio host sent a line this relay does not take (%s) while %s was in flight: the session was '
+             'closed; the outcome is unknown (it may or may not have run) and it was not resent')
+UNTAKEN = ('the radio host\'s answer to %s could not be taken here (%s): the session was closed; the outcome is '
+           'unknown (it may or may not have run) and it was not resent')
+# The longest line the relay takes from the endpoint. The longest legitimate one is a monitor.sample harvest of
+# its most frames (1000, the catalog's maximum) stored whole: 802.11 frames of at most 11454 bytes plus their
+# radiotap header, about 16 MB as base64; a capture block or an exchange's heard block is about 350 kB. A longer
+# line ends the session. A line of many small containers decodes to far more memory than its bytes (a line of
+# "{}," to about 24 times), so a line of more than MAX_LINE_CONTAINERS objects and arrays is not decoded either:
+# the worst a line within both bounds costs this host is then about a dozen times MAX_LINE_BYTES (a line of
+# short distinct strings), not the 24 times plus unbounded nesting a line of containers would.
+MAX_LINE_BYTES = 24 << 20
+MAX_LINE_CONTAINERS = 1 << 18       # an honest line holds a few per frame row: at most about 6000 rows a line
+SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
+        'same rtl8814au on both hosts')
 
 
 def close_grace(timeout_ms):
-    """The seconds _shutdown gives the child to end before it terminates it. The server bounds every op by
-    timeout_ms, so a request in flight when the client's stdin closes can still be answered within
-    timeout_ms / 1000 + CLOSE_WAIT_SECONDS; never less than CLOSE_WAIT_SECONDS."""
+    """The seconds the relay waits for an op's answer, and for the endpoint to end at the close: the endpoint
+    bounds every op by timeout_ms, so its answer comes within timeout_ms / 1000 + CLOSE_WAIT_SECONDS; never less
+    than CLOSE_WAIT_SECONDS."""
     return max(CLOSE_WAIT_SECONDS, timeout_ms / 1000.0 + CLOSE_WAIT_SECONDS)
 
 
-def child_command(target, remote_python, profile, timeout_ms):
-    """The child's command line: one ssh session running the server with the same options. --profile and
-    --timeout-ms pass through unchanged (their effective values, the defaults included). ssh joins the remote
+def endpoint_command(target, remote_python):
+    """The endpoint's command line: one ssh session running `PATH -m rtl8814au serve`. ssh joins the remote
     words into one string its shell parses, so every remote word is quoted: a path with a space or a shell
-    character reaches the server literally. The target is not quoted: ssh parses it itself."""
-    remote = [remote_python, '-m', 'rtl8814au', 'mcp', '--profile', profile, '--timeout-ms', str(timeout_ms)]
+    character reaches the shell literally. The target is not quoted: ssh parses it itself."""
+    remote = [remote_python, '-m', 'rtl8814au', 'serve']
     return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
             target] + [shlex.quote(word) for word in remote]
 
 
-def _request_ids(msg):
-    """The ids of the requests in a client message: a request has a method and an id (a notification has no id,
-    so a dead child owes it nothing). A batch contributes every request id it holds."""
-    out = []
-    for m in (msg if isinstance(msg, list) else [msg]):
-        if (isinstance(m, dict) and 'method' in m and 'id' in m
-                and isinstance(m['id'], (str, int)) and not isinstance(m['id'], bool)):
-            out.append(m['id'])
-    return out
+def _seam(command):
+    argv = os.environ.get(COMMAND_ENV)
+    if argv:
+        try:
+            seam = json.loads(argv)
+        except ValueError:
+            seam = None
+        if isinstance(seam, list) and seam and all(isinstance(x, str) for x in seam):
+            return seam
+    return list(command)
 
 
-def _response_ids(msg):
-    """The ids a child message answers: a response holds result or error and an id; an array answers each of
-    its elements."""
-    out = []
-    for m in (msg if isinstance(msg, list) else [msg]):
-        if isinstance(m, dict) and ('result' in m or 'error' in m) and 'id' in m:
-            out.append(m['id'])
-    return out
+# The ops whose frames are decoded or written here: the radio host only harvests them (serve.py harvest). A
+# capture's file is this host's: the radio host asks each step of it (session.CaptureFiles answers them).
+HARVESTED = ('monitor.sample', 'monitor.capture', 'monitor.inject', 'monitor.exchange')
+FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
 
-def _error_line(mid, message):
-    return json.dumps({'jsonrpc': '2.0', 'id': mid,
-                       'error': {'code': -32000, 'message': message, 'data': {'retryable': False}}},
-                      separators=(',', ':')).encode('utf-8') + b'\n'
+def decode_harvest(doc):
+    """A harvest's result DOC as it came off the line, its captured bytes (base64 there) back to bytes."""
+    if doc.get('$harvest') == 'sample':
+        doc['frames'] = _rows(doc['frames'])
+    return doc
 
 
-class Relay(object):
-    """Forwards the client's stdin to the child and the child's stdout to the client; see the module docstring.
-    The client loop runs in this thread; the child's stdout is read in another, so a slow call never blocks a
-    client line."""
-
-    def __init__(self, command, out, grace_seconds=CLOSE_WAIT_SECONDS):
-        self.command = list(command)
-        self.out = out                    # the binary stream to the client (fd 1's copy, as in mcp.run)
-        self.grace = grace_seconds        # what _shutdown waits for the child, from run()'s timeout_ms
-        self._out_lock = threading.Lock()
-        self._lock = threading.Lock()     # guards: child, _inflight, _swallow, _replay, the two saved lines
-        self.child = None
-        self._inflight = []               # ids forwarded and not yet answered, in arrival order
-        self._init_line = None            # the client's initialize line, replayed to every new child
-        self._inited_line = None          # the client's notifications/initialized line, likewise
-        self._replay = False              # the child that starts next is a respawn: replay the handshake to it
-        self._swallow = None              # the id whose next answer is the replayed initialize's: not forwarded
-        self._reader = None               # the thread reading the current child's stdout
-
-    # to the client
-
-    def _to_client(self, line):
-        with self._out_lock:
+def _rows(rows):
+    """Frame rows as they came off the line, each row's bytes (base64 there) back to bytes. A row of another
+    shape is left as it is: session.frames_of refuses it where the frames are taken."""
+    def take(row):
+        if isinstance(row, list) and len(row) == 4 and isinstance(row[3], str):
             try:
-                self.out.write(line)
-                self.out.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                pass  # the client is gone: the read loop ends on its own
+                return [row[0], row[1], row[2], binascii.a2b_base64(row[3])]
+            except (binascii.Error, ValueError):
+                pass
+        return row
+    return [take(row) for row in rows] if isinstance(rows, list) else rows
 
-    # the child (only this thread writes its stdin; the reader thread only reads)
 
-    @staticmethod
-    def _to_child(child, line):
+def decode_step(step):
+    """A file step the endpoint asked, as it came off the line: its captured bytes (base64 there) to bytes: a
+    capture's header or block, an exchange window's sent frames (dot11) or heard frames."""
+    for key in ('header', 'block'):
+        if key in step:
+            step[key] = binascii.a2b_base64(step[key])
+    if step.get('do') == 'window':
+        step['dot11'] = [binascii.a2b_base64(f) for f in step['dot11']]
+    elif step.get('do') == 'heard':
+        step['frames'] = _rows(step['frames'])
+    return step
+
+
+def _finish(env, files=None):
+    """ENV with a harvested result decoded here into the result the op answers in direct mode; FILES the
+    CaptureFiles of the call (an exchange's window was told apart in files.window as it crossed)."""
+    result = env.get('result') if isinstance(env, dict) else None
+    kind = result.get('$harvest') if isinstance(result, dict) else None
+    if kind is not None:
+        decode_harvest(result)
+    if kind == 'sample':
+        from ._capture import session
+        env['result'] = session.finish_sample(result).to_json()
+    elif kind == 'exchange':
+        # the radio host's warnings come first: the window's own (iface down, window cut, overflow) follow
+        from .op_monitor import finish_exchange
+        env['result'], more = finish_exchange(result, files.window)
+        env['warnings'] = env['warnings'] + more
+    return env
+
+
+# The harvest each op answers ok with ($harvest of its result): the others answer a plain result.
+HARVEST_KINDS = {'monitor.sample': 'sample', 'monitor.exchange': 'exchange'}
+
+
+def _result_why(op, params, env, files):
+    """Why the radio host's envelope ENV of the harvested OP is not one this call can answer, or None. A harvest
+    is decoded only for the op that has one; a capture's result is a fact about the file on this host, so it
+    must be what this host wrote (FILES, the call's CaptureFiles): the file made and closed, its path and format
+    the client's, its frames and bytes this host's own counts. A dry run answers no result and touches no
+    file."""
+    if not isinstance(env, dict):
+        return 'the radio host answered %s with something that is not an envelope' % op
+    result = env.get('result')
+    kind = result.get('$harvest') if isinstance(result, dict) else None
+    if env.get('ok') is not True:
+        return None if kind is None else 'the radio host answered %s with an error that carries a harvest' % op
+    # the client's dry_run as sent: an ok answer means the radio host took it, so it was a bool there and here
+    if result is None and params['opts'].get('dry_run') is True:
+        return None
+    if kind != HARVEST_KINDS.get(op):
+        from ._capture.session import quoted
+        return 'the radio host answered %s with a result of another op (harvest %s)' % (op, quoted(kind))
+    if op != 'monitor.capture':
+        return None
+    if not (files.begun and files.closed):
+        return 'the radio host answered monitor.capture ok for a file it did not make and close here'
+    wrote = {'path': files.path, 'format': files.format, 'frames_written': files.frames, 'bytes_written': files.size}
+    if any(type(result.get(k)) is not type(v) or result.get(k) != v for k, v in wrote.items()):
+        return ('the radio host answered monitor.capture with a file other than the one written here (%d frames, '
+                '%d bytes)' % (files.frames, files.size))
+    return None
+
+
+def call_files(m, op, params):
+    """The CaptureFiles of the file op OP's call PARAMS (as this host sends them): every step is bound to the
+    client's own arguments, never to a step's. They are taken as the radio host binds them: the args and options
+    after the line's JSON round trip, through ops.bind_call with the catalog M, which the hello proved is the radio
+    host's (an explicit null is the param left out, a default filled in, a tuple a list); one call the radio host
+    refuses before its op runs (an argument or option that does not pass) takes no step at all."""
+    from ._capture import session
+    try:
+        wire = json.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
+                                     default=encode))
+        bound, checked = bind_call(m, op, m.methods[op], wire['args'], **wire['opts'])
+    except Rtl8814auError as e:
+        return session.CaptureFiles(barred='it answers %s: %s' % (e.code, session.quoted(e.message, 80)))
+    except (TypeError, ValueError, RecursionError):     # the line cannot carry them: never sent to the radio host
+        return session.CaptureFiles(barred='its arguments do not cross the line')
+    dry = wire['opts']['dry_run']       # a bool here: a dry run takes no step but the pcap read
+    if op == 'monitor.capture':
+        # the file's format, header and bounds are the client's (the catalog's default when it gave none)
+        return session.CaptureFiles(path=bound['path'], dry_run=dry, **dict(
+            (name, bound[name]) for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
+    if op == 'monitor.exchange':
+        # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's, and
+        # tells frames apart by the client's own match rule and sent frames, never the step's: as the binder
+        # checked them above, parsed once
+        return session.CaptureFiles(pcap=bound['pcap'], rule=checked['rule'], dot11=checked['frames'],
+                                    exchange=bound['max_answers'], dry_run=dry)
+    return session.CaptureFiles(pcap=bound['pcap'], dry_run=dry)
+
+
+# The parameters that name a file: an op that takes one makes or reads a file, which a resend would meet again
+# (a capture's second run finds the file its first one made), whatever its safety class says about the radio.
+FILE_PARAMS = ('path', 'pcap')
+
+
+def _resendable(method):
+    """Whether an op may be sent again on a fresh session after a drop: side-effect free by its safety class
+    (read) and naming no file."""
+    if method is None or method.get('x-safety') != 'read':
+        return False
+    return not any(p.get('name') in FILE_PARAMS for p in method.get('params', ()))
+
+
+class Gone(Exception):
+    """The session ended (or gave no answer in time) with a request in flight."""
+
+
+class Late(Gone):
+    """No answer in time: the session is discarded as a dropped one is, but the request may still be running
+    there, so it is never resent."""
+
+
+class Cut(Late):
+    """A line to the endpoint was not all written before its deadline: part of it may be on the wire, so the
+    session carries nothing more (a half-open session is never kept with it)."""
+
+
+class Overlong(Late):
+    """The endpoint sent a line longer than MAX_LINE_BYTES: the session is discarded, the request not resent."""
+
+
+class Malformed(Late):
+    """The endpoint sent a line nested or counted past what this host decodes: the session is discarded, the
+    request not resent."""
+
+
+class Unsent(Gone):
+    """The retry of a dropped read was not sent: no fresh session in the call's time, or too little of it left."""
+
+
+class Refused(Exception):
+    """The endpoint answered a JSON-RPC error: the wire, not the op, failed."""
+
+
+class Skew(Exception):
+    """The radio host's SDK or catalog is not this one's."""
+
+
+class Session(object):
+    """One endpoint process (the ssh session): requests written one line each, answers read until the one with
+    the request's id. A `file` request the endpoint makes in between (a step of the file of the capture in
+    flight, params.call naming the request) is answered with on_file(params); any other gets an error."""
+
+    def __init__(self, command):
+        self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                                  start_new_session=True)
+        # a write waits for room in select, never in the kernel: a radio host that stops reading holds a write
+        # only until the call's deadline
+        os.set_blocking(self.p.stdin.fileno(), False)
+        self._buf = bytearray()
+        self._scan = 0                  # how much of _buf is known to hold no newline
+        self._id = 0
+
+    def _send(self, msg, what, deadline):
+        """Write MSG as one line, all of it, before DEADLINE (time.monotonic()): Cut when the endpoint does not
+        take it in time (the line may then be cut on the wire: the session is dropped, as for a late answer),
+        Gone when the session ended. A short write goes on with the rest of the line."""
+        line = memoryview(json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n')
         try:
-            child.stdin.write(line)
-            child.stdin.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            return False
+            fd = self.p.stdin.fileno()
+            while line:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise Cut('%s was not taken in time: the radio host stopped reading' % what)
+                _, ready, _ = select.select([], [fd], [], left)
+                if not ready:
+                    continue
+                try:
+                    line = line[os.write(fd, line):]
+                except BlockingIOError:
+                    continue
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+            raise Gone('the session ended before %s was written' % what)
 
-    def _start_child(self):
-        """With _lock held: spawn the child; False if it cannot start. A respawn replays the handshake and
-        arms the swallowing of the replayed initialize's answer."""
-        argv = os.environ.get(COMMAND_ENV)
-        cmd = self.command
-        if argv:
-            try:
-                seam = json.loads(argv)
-            except ValueError:
-                seam = None
-            if isinstance(seam, list) and seam and all(isinstance(x, str) for x in seam):
-                cmd = seam
-        try:
-            child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     start_new_session=True)
-        except OSError:
-            return False
-        self.child = child
-        self._swallow = None
-        self._reader = threading.Thread(target=self._read_child, args=(child,), daemon=True)
-        self._reader.start()
-        if self._replay:
-            self._replay = False
-            if self._init_line is not None:
-                self._swallow = json.loads(self._init_line).get('id')
-                self._to_child(child, self._init_line)
-            if self._inited_line is not None:
-                self._to_child(child, self._inited_line)
-        return True
+    def request(self, method, params, timeout_s, on_file=None):
+        deadline = time.monotonic() + timeout_s     # the request's own write is inside it too
+        return self.answer(self.start(method, params, deadline), deadline, on_file)
 
-    def _read_child(self, child):
-        """The child's stdout, line by line, until it ends: answer the client, then settle the in-flight."""
-        try:
-            for line in child.stdout:
-                self._from_child(line)
-        except (OSError, ValueError):
-            pass
-        self._child_gone(child)
+    def start(self, method, params, deadline):
+        """Write the request METHOD with PARAMS before DEADLINE; its id."""
+        self._id += 1
+        self._send({'jsonrpc': '2.0', 'id': self._id, 'method': method, 'params': params}, 'the request', deadline)
+        return self._id
 
-    def _from_child(self, line):
-        try:
-            msg = json.loads(line.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
-            self._to_client(line)  # not JSON: forward it anyway, the relay does not judge the child
-            return
-        forward = True
-        with self._lock:
-            if (self._swallow is not None and isinstance(msg, dict) and ('result' in msg or 'error' in msg)
-                    and msg.get('id') == self._swallow):
-                self._swallow = None  # the answer to the replayed initialize: the client already has it
-                forward = False
-            else:
-                for mid in _response_ids(msg):
-                    if mid in self._inflight:
-                        self._inflight.remove(mid)
-        if forward:
-            self._to_client(line)
-
-    def _child_gone(self, child):
-        """The child's stdout ended: the in-flight requests get their error, and the next request starts a new
-        child. Only the current child's reader settles (a newer child may already be running)."""
-        with self._lock:
-            if self.child is not child:
-                return
-            self.child = None
-            ids, self._inflight = self._inflight, []
-            self._swallow = None
-            self._replay = True
-        try:
-            child.stdout.close()
-        except OSError:
-            pass
-        try:
-            child.wait(10)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-        for mid in ids:
-            self._to_client(_error_line(mid, GONE))
-
-    # the client loop
-
-    def _process(self, line):
-        try:
-            msg = json.loads(line.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
-            msg = None  # forwarded unchanged; the child answers the parse error
-        ids = _request_ids(msg)
-        if isinstance(msg, dict) and msg.get('method') == 'initialize' and 'id' in msg \
-                and self._init_line is None:
-            self._init_line = line
-        if isinstance(msg, dict) and msg.get('method') == 'notifications/initialized' and 'id' not in msg \
-                and self._inited_line is None:
-            self._inited_line = line
-        with self._lock:
-            if self.child is None:
-                started = self._start_child()
-            else:
-                started = True
-            child = self.child if started else None
-            if started:
-                self._inflight.extend(mid for mid in ids if mid not in self._inflight)
-        if child is None:
-            for mid in ids:
-                self._to_client(_error_line(mid, UNREACHABLE))
-            return
-        if not self._to_child(child, line):
-            self._child_gone(child)  # includes the ids just registered
-
-    def serve(self, inp):
-        """Forward INP's lines to the child, and the child's lines to self.out, until INP ends; then leave no
-        child behind. 0."""
+    def answer(self, mid, deadline, on_file=None):
+        """The result of the request MID, read before DEADLINE (Late when none came: the request stays in
+        flight, and a later answer() may still read it)."""
         while True:
-            line = inp.readline()
-            if not line:
-                break
-            if not line.endswith(b'\n'):
-                line += b'\n'  # the last line before EOF, without its newline: the child reads lines
-            self._process(line)
-        self._shutdown()
-        return 0
+            msg = self._next(deadline)
+            if not isinstance(msg, dict):
+                continue
+            if 'method' in msg and 'id' in msg:
+                step = msg.get('params')
+                if (msg['method'] == 'file' and on_file is not None and isinstance(step, dict)
+                        and step.get('call') == mid):
+                    try:
+                        result = on_file(step)
+                    except Exception as e:
+                        # whatever the step met, it is answered: the endpoint waits for this answer, and a step
+                        # left unanswered would eat the next request as its own
+                        result = {'error': {'errno': None, 'strerror': 'the relay could not take the file step: '
+                                                                       '%s: %s' % (type(e).__name__, e)}}
+                else:
+                    result = {'error': {'errno': None, 'strerror': 'no %s request is open here' % msg['method']}}
+                self._send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}, 'an answer', deadline)
+                continue
+            if msg.get('id') != mid:
+                continue
+            if 'error' in msg:
+                from ._capture.session import quoted
+                e = msg['error'] if isinstance(msg['error'], dict) else {}
+                raise Refused('%s (%s)' % (quoted(e.get('message'), 200), quoted(e.get('code'))))
+            return msg.get('result')
 
-    def _shutdown(self):
-        """Close the child's stdin (the server answers EOF by exiting, and ssh follows), wait up to the grace
-        for it to end, terminate it if it does not, then give the reader thread the answers the child already
-        produced (they sit in the pipe and belong to the client: a daemon thread dies with the interpreter if
-        this returns first), and answer every request that is still in flight with its error: a request the
-        client sent never leaves this relay unanswered, and one the terminate cut short is exactly the case the
-        -32000 message describes."""
-        with self._lock:
-            child, reader, self.child = self.child, self._reader, None
-        if child is None:
-            return
+    def _next(self, deadline):
+        fd = self.p.stdout.fileno()
+        while True:
+            at = self._buf.find(b'\n', self._scan)
+            if at >= 0:
+                line = bytes(self._buf[:at])
+                del self._buf[:at + 1]
+                self._scan = 0
+                if line.count(b'[') + line.count(b'{') > MAX_LINE_CONTAINERS:
+                    raise Malformed('more than %d objects and arrays' % MAX_LINE_CONTAINERS)
+                try:
+                    return json.loads(line.decode('utf-8'))
+                except (UnicodeDecodeError, ValueError):
+                    return None
+                except RecursionError:
+                    raise Malformed('nested deeper than this host decodes')
+            self._scan = len(self._buf)     # the next look starts where this one ended
+            if len(self._buf) > MAX_LINE_BYTES:
+                raise Overlong('a line longer than %d bytes' % MAX_LINE_BYTES)
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Late('no answer in time')
+            ready, _, _ = select.select([fd], [], [], left)
+            if not ready:
+                continue
+            chunk = os.read(fd, 1 << 16)
+            if not chunk:
+                raise Gone('the session ended')
+            self._buf += chunk
+
+    def close(self, grace):
+        """Close the endpoint's stdin (it exits at its end, after the call in flight), wait up to GRACE seconds,
+        then terminate and kill it: no process is left behind."""
         try:
-            child.stdin.close()
+            self.p.stdin.close()
         except OSError:
             pass
         try:
-            child.wait(self.grace)
+            self.p.wait(grace)
         except subprocess.TimeoutExpired:
-            child.terminate()
+            self.p.terminate()
             try:
-                child.wait(2)
+                self.p.wait(2)
             except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-        if reader is not None and reader is not threading.current_thread():
-            reader.join(self.grace)  # the child is dead: its stdout is at EOF, the drain ends by itself
-        with self._lock:
-            ids, self._inflight = self._inflight, []
-            self._swallow = None
-        for mid in ids:
-            self._to_client(_error_line(mid, GONE))
+                self.p.kill()
+                self.p.wait()
+        try:
+            self.p.stdout.close()
+        except OSError:
+            pass
+
+
+class _RemoteFiles(object):
+    """The part of the transport the session prime reads directly (who controls an interface): listdir, on the
+    radio host."""
+
+    def __init__(self, caller):
+        self._caller = caller
+
+    def listdir(self, path):
+        try:
+            got = self._caller._request('listdir', {'path': path}, HELLO_SECONDS)
+        except (Gone, Refused, Skew, OSError) as e:
+            raise TransportError(None, 'the radio host could not list %s: %s' % (path, e))
+        if isinstance(got, dict) and isinstance(got.get('error'), dict):
+            raise TransportError(got['error'].get('errno'), str(got['error'].get('message')))
+        return got.get('names') if isinstance(got, dict) else None
+
+
+class RemoteCaller(object):
+    """An ops.Caller whose ops run on the radio host: m and reg are this host's catalog and registry (the same as
+    the radio host's, which every session's hello checks), call() sends the op over the session."""
+
+    def __init__(self, command, manifest=None, registry=None):
+        if manifest is None:
+            from .manifest import load
+            manifest = load()
+        if registry is None:
+            from .ops import REGISTRY
+            registry = REGISTRY
+        self.m = manifest
+        self.reg = registry
+        self.t = _RemoteFiles(self)
+        self.command = list(command)
+        self.session = None
+        self._opening = None        # (a session, its hello's id, when its hello must be answered by)
+
+    def open(self, deadline=None):
+        """A session checked by its hello: the current one, or a new one whose hello is answered within
+        HELLO_SECONDS of its start and before DEADLINE (time.monotonic()). A session whose hello the call's
+        DEADLINE cut short is kept, half open, and the next call reads its hello (a slow radio host's endpoint
+        start is never killed by a short call); one whose HELLO_SECONDS passed is closed. OSError when none can be
+        started, it ends before its hello is answered or no hello came in time; Skew when the radio host's SDK or
+        catalog is another."""
+        if self.session is not None:
+            return self.session
+        from . import __version__
+        now = time.monotonic()
+        if self._opening is not None and self._opening[2] <= now:
+            self._close_opening()
+        if self._opening is None:
+            s = Session(self.command)
+            until = now + HELLO_SECONDS
+            try:
+                mid = s.start('hello', {}, until if deadline is None else min(until, deadline))
+            except Gone as e:
+                s.close(0)
+                raise OSError('no hello from the endpoint: %s' % e)
+            self._opening = (s, mid, until)
+        s, mid, until = self._opening
+        by = until if deadline is None else min(until, deadline)
+        try:
+            hello = s.answer(mid, by)
+        except Late as e:
+            # kept only when no answer came yet: a line this host did not get out whole (Cut), one too long
+            # (Overlong) or not decodable (Malformed) leaves a session nothing more may cross
+            if type(e) is Late and by < until:
+                raise OSError('no hello from the endpoint within the call\'s time: the session is kept for the '
+                              'next call')
+            self._close_opening()
+            raise OSError('no hello from the endpoint: %s' % e)
+        except (Gone, Refused) as e:
+            self._close_opening()
+            raise OSError('no hello from the endpoint: %s' % e)
+        self._opening = None
+        there = (hello.get('sdk_version'), hello.get('api_id')) if isinstance(hello, dict) else (None, None)
+        if there != (__version__, self.m.rtw_api):
+            from ._capture.session import quoted
+            s.close(0)
+            raise Skew(SKEW % (quoted(there[0]), quoted(there[1]), __version__, self.m.rtw_api))
+        self.session = s
+        return s
+
+    def _close_opening(self):
+        opening, self._opening = self._opening, None
+        if opening is not None:
+            opening[0].close(0)
+
+    def _drop(self):
+        s, self.session = self.session, None
+        if s is not None:
+            s.close(0)
+
+    def _harvest(self, op, params, wait):
+        if op not in FILE_OPS:
+            env = self._request('harvest', params, wait)
+            why = _result_why(op, params, env, None)
+            if why is None:
+                from ._capture import session
+                try:
+                    return _finish(env)
+                except session.BadRow as e:
+                    why = 'the radio host sent a sampled frame the ring never delivers (%s)' % e
+            return self._refused(op, why)
+        files = call_files(self.m, op, params)
+
+        def take(step):
+            # a step outside the call is refused before anything of it is decoded; a step of the call's own that
+            # does not decode (a block that is not base64) is answered an error, as any failed step is
+            refused = files.screen(step)
+            if refused is not None:
+                return refused
+            try:
+                step = decode_step(step)
+            except Exception as e:
+                return {'error': {'errno': None, 'strerror': 'the file step does not decode here: %s'
+                                                             % type(e).__name__}}
+            return files.answer(step)
+        try:
+            env = self._request('harvest', params, wait, take)
+        except (Gone, Refused):
+            if files.refused is None:
+                raise
+            env = None
+        finally:
+            files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
+        result = env.get('result') if isinstance(env, dict) else None
+        if (files.refused is None and isinstance(result, dict) and result.get('$harvest') == 'exchange'
+                and files.window is None):
+            files.refused = 'the radio host ended the exchange without opening its window: nothing was told apart'
+        why = files.refused if files.refused is not None else _result_why(op, params, env, files)
+        if why is not None:
+            return self._refused(op, why)
+        return _finish(env, files)
+
+    def _refused(self, op, why):
+        """A radio host that asked a step outside the call's own file, or answered what the call cannot have
+        given, is not trusted for the call: whatever it answered, the call answers this, and its session is not
+        used again."""
+        self._drop()
+        return self._envelope(op, 'permission', why,
+                              hint='the relay takes from the radio host only what the call\'s own arguments allow; '
+                                   'check what runs on the radio host')
+
+    def _request(self, method, params, timeout_s, on_file=None):
+        s = self.open()
+        try:
+            return s.request(method, params, timeout_s, on_file)
+        except Gone:
+            self._drop()
+            raise
+
+    def _envelope(self, op, code, message, retryable=False, hint=None):
+        return error_envelope(self.m, op, Rtl8814auError(code, message, retryable=retryable, hint=hint))
+
+    def call(self, op, args=None, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
+        params = {'op': op, 'args': {} if args is None else args,
+                  'opts': {'dry_run': dry_run, 'strict': strict, 'timeout_ms': timeout_ms,
+                           'allow': list(allow) if isinstance(allow, (list, tuple)) else allow}}
+        # a timeout_ms the radio host refuses (ops.bind_call) sets only how long this host waits for that refusal;
+        # a file op of such a call takes no step (call_files)
+        own_ms = (timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool) and timeout_ms > 0
+                  else DEFAULT_TIMEOUT_MS)
+        # one deadline for the whole call: a new session's hello, the answer and the one retry all fit in it
+        deadline = time.monotonic() + close_grace(own_ms)
+        method = self.m.methods.get(op) if isinstance(op, str) else None
+        tries = 2 if _resendable(method) else 1
+        dropped = None
+        for n in range(tries):
+            try:
+                if n:
+                    # the retry: never while the first run may still be running there (up to its own timeout_ms
+                    # after the drop was seen here), so it is sent only once that has passed, on a fresh session,
+                    # and only if its own timeout_ms then still fits in the call; a fresh session with another
+                    # catalog answers drift, as at the start
+                    start = dropped + own_ms / 1000.0
+                    if start + own_ms / 1000.0 > deadline:
+                        raise Unsent('the first run may run until its own timeout_ms has passed, and the call\'s '
+                                     'time has no room for a second run after it')
+                    try:
+                        self.open(deadline)
+                    except OSError:
+                        raise Unsent('no fresh session to the radio host could be opened within the call\'s time')
+                    wait = start - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
+                    if deadline - time.monotonic() < own_ms / 1000.0:
+                        raise Unsent('less than its own timeout_ms of the call\'s time was left')
+                else:
+                    self.open(deadline)
+                if op in HARVESTED:
+                    return self._harvest(op, params, deadline - time.monotonic())
+                return self._request('call', params, deadline - time.monotonic())
+            except Late as e:
+                # no answer in time is not a drop: the op may still be running there, so it is never resent
+                why = (OVERLONG % (MAX_LINE_BYTES, op) if isinstance(e, Overlong)
+                       else MALFORMED % (e, op) if isinstance(e, Malformed) else LATE % op)
+                return self._envelope(op, 'unavailable', why, retryable=tries > 1,
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session')
+            except Skew as e:
+                return self._envelope(op, 'drift', str(e), hint='the relay serves one catalog: the same SDK on '
+                                                                 'both hosts')
+            except OSError:
+                return self._envelope(op, 'unavailable', UNREACHABLE, retryable=True,
+                                      hint='check the ssh target and that rtl8814au is installed there')
+            except Refused as e:
+                return self._envelope(op, 'kernel', 'the radio host\'s endpoint refused the call: %s' % e)
+            except Gone as e:
+                if n + 1 < tries:
+                    dropped = time.monotonic()
+                    continue
+                if isinstance(e, Unsent):
+                    return self._envelope(op, 'unavailable', GONE_UNSENT % (op, e), retryable=True,
+                                          hint='the next call opens a new session')
+                if tries > 1:
+                    return self._envelope(op, 'unavailable', GONE_READ % op, retryable=True,
+                                          hint='the next call opens a new session')
+                return self._envelope(op, 'unavailable', GONE % op,
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session')
+            except Exception as e:
+                # an answer of a shape the op cannot have (a harvest missing its keys, values of the wrong type):
+                # the session is not used again, and the call answers, never an internal error
+                self._drop()
+                return self._envelope(op, 'unavailable', UNTAKEN % (op, type(e).__name__),
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session; check what runs on the radio host')
+
+    def close(self, grace=CLOSE_WAIT_SECONDS):
+        self._close_opening()       # a half-open session has no call in flight: it ends at once
+        s, self.session = self.session, None
+        if s is not None:
+            s.close(grace)
+
+
+def serve(command, inp, out, profile='core', timeout_ms=DEFAULT_TIMEOUT_MS, err=None):
+    """The MCP server on the binary streams INP and OUT, its ops run by the endpoint COMMAND starts; 0, or 1
+    when the radio host's catalog is another (the reason on ERR)."""
+    from . import mcp
+    err = err if err is not None else sys.stderr
+    caller = RemoteCaller(command)
+    try:
+        caller.open()
+    except Skew as e:
+        err.write('rtl8814au mcp --remote: refused: %s\n' % e)
+        return 1
+    except OSError as e:
+        err.write('rtl8814au mcp --remote: %s; each op answers unavailable until it is reachable\n' % e)
+    try:
+        return mcp.Server(caller, timeout_ms=timeout_ms, profile=profile).serve(inp, out)
+    finally:
+        caller.close(close_grace(timeout_ms))
 
 
 def run(target, remote_python=DEFAULT_REMOTE_PYTHON, profile='core', timeout_ms=DEFAULT_TIMEOUT_MS):
-    """Relay this process's stdin and stdout to a server on TARGET (an ssh destination). The protocol keeps
-    file descriptor 1 to itself: anything else that writes there (print, a C extension) goes to stderr, and the
-    child's stderr comes to stderr too."""
+    """The relay on this process's stdin and stdout, its ops run on TARGET (an ssh destination). File descriptor
+    1 is the protocol's alone: anything else that writes there (print, a C extension) goes to stderr, and the
+    endpoint's stderr comes to stderr too."""
     out = os.fdopen(os.dup(sys.stdout.fileno()), 'wb')
     sys.stdout.flush()
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    relay = Relay(child_command(target, remote_python, profile, timeout_ms), out, close_grace(timeout_ms))
     try:
-        return relay.serve(sys.stdin.buffer)
+        return serve(_seam(endpoint_command(target, remote_python)), sys.stdin.buffer, out, profile, timeout_ms)
     except KeyboardInterrupt:
         return 0
     finally:
-        relay._shutdown()
         try:
             out.close()
         except OSError:

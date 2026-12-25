@@ -80,6 +80,26 @@ def op(name):
     return REGISTRY.op(name)
 
 
+# op name -> the check of its bound args that the catalog's schema cannot state (args_check)
+ARGS_CHECKS = {}
+
+
+def args_check(*names):
+    """Register the decorated function, f(op, bound args), as the check of catalog methods NAMES that reads
+    nothing but the args: it raises Rtl8814auError for args the op refuses, and answers what it computed from
+    them (or None). bind_call runs it, so every caller (Caller.call, and the relay on the args it sends) refuses
+    those args before the op runs and before any file step, in the same words, and takes what it computed from
+    there: the op reads it as ctx.checked, so no input is parsed twice. One check per op: an op's refusals that
+    read only its args belong in it."""
+    def deco(fn):
+        for name in names:
+            if name in ARGS_CHECKS:
+                raise ValueError('args check of %s registered twice' % name)
+            ARGS_CHECKS[name] = fn
+        return fn
+    return deco
+
+
 def allow_clause(manifest, name):
     """', which is SAFETY: allow it (...)' when op NAME is guarded, else '': the tail of a hint that names it."""
     safety = manifest.methods[name]['x-safety']
@@ -124,8 +144,9 @@ def error_envelope(manifest, op, err):
 
 
 class Context(object):
-    def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None):
+    def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None, checked=None):
         self.manifest = manifest
+        self.checked = checked  # what the op's own check of its args computed from them (args_check), or None
         self.registry = registry if registry is not None else REGISTRY
         self.deadline = time.monotonic() + timeout_ms / 1000.0
         self.sent = []          # the writes sent so far (a timeout names them)
@@ -177,6 +198,42 @@ def _target(live, args):
     return None, None
 
 
+def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
+    """The checks of a call of OP (METHOD, of the catalog M) that read nothing but its ARGS and options, in the
+    order Caller.call makes them, before its op runs: (the bound args (a null for an optional param is the param
+    left out, the catalog's defaults filled in), what the op's own check of its args computed from them), or
+    Rtl8814auError invalid_argument; the op's own check of its args (args_check) runs last. The relay makes the
+    same checks with this same function on the args and options it sends, so it holds a radio host to the
+    arguments that host binds, and takes no file step for a call that host refuses here."""
+    bound, errs = _schema.bind_params(method, args, m.schemas)
+    if errs:
+        raise Rtl8814auError('invalid_argument', '; '.join(errs),
+                             hint='describe %s shows its parameters' % op)
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
+        raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
+                             % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
+    if not isinstance(dry_run, bool):
+        raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
+                             hint='dry_run=True records the requests and sends none')
+    if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
+        raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
+                             % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
+    bad = [a for a in allow if a not in GUARDED]
+    if bad:
+        raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
+                             hint='allow takes %s' % ', '.join(GUARDED))
+    safety = method['x-safety']
+    if safety in GUARDED and safety not in allow and not dry_run:
+        raise Rtl8814auError('invalid_argument',
+                             '%s is %s: it runs only when the call allows %s (nothing was sent)'
+                             % (op, safety, safety),
+                             hint='allow it (%s), or try it first as a dry run (%s)'
+                             % (allow_spellings(safety), DRY_RUN_SPELLINGS))
+    check = ARGS_CHECKS.get(op)
+    # last: every check above keeps the words it answered before
+    return bound, (check(op, bound) if check is not None else None)
+
+
 class Caller(object):
     def __init__(self, manifest, registry, transport):
         self.m = manifest
@@ -192,31 +249,10 @@ class Caller(object):
             if op not in self.reg.ops:
                 raise Rtl8814auError('unavailable', '%s is %s' % (op, NOT_BUILT),
                                      hint='ops.list shows which ops this build runs')
-            bound, errs = _schema.bind_params(method, args, self.m.schemas)
-            if errs:
-                raise Rtl8814auError('invalid_argument', '; '.join(errs),
-                                     hint='describe %s shows its parameters' % op)
-            if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
-                raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
-                                     % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
-            if not isinstance(dry_run, bool):
-                raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
-                                     hint='dry_run=True records the requests and sends none')
-            if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
-                raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
-                                     % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
-            bad = [a for a in allow if a not in GUARDED]
-            if bad:
-                raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
-                                     hint='allow takes %s' % ', '.join(GUARDED))
+            bound, checked = bind_call(self.m, op, method, args, dry_run=dry_run, timeout_ms=timeout_ms,
+                                       allow=allow)
             safety = method['x-safety']
-            if safety in GUARDED and safety not in allow and not dry_run:
-                raise Rtl8814auError('invalid_argument',
-                                     '%s is %s: it runs only when the call allows %s (nothing was sent)'
-                                     % (op, safety, safety),
-                                     hint='allow it (%s), or try it first as a dry run (%s)'
-                                     % (allow_spellings(safety), DRY_RUN_SPELLINGS))
-            ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg)
+            ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg, checked)
             writes = safety != 'read'
             need = method['x-privilege']
             if need in CAPS and need not in self.t.caps():

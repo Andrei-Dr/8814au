@@ -142,6 +142,16 @@ def scanned(w):
         b + 'SIGNAL_MBM': -4100, b + 'SEEN_MS_AGO': 800, b + 'LAST_SEEN_BOOTTIME': 5000000000}])
 
 
+def linked(w):
+    """W whose station interface is associated with the AP it scanned: that scan entry carries the status cfg80211
+    puts on the BSS of the link, and the AP's station entry is the joined peer's, under the AP's BSSID."""
+    w = joined(scanned(w))
+    b = w['bsses'][IF][0]
+    b['NL80211_BSS_STATUS'] = M.value('nl80211_bss_status', 'NL80211_BSS_STATUS_ASSOCIATED')
+    w['stations'][IF] = {b['NL80211_BSS_BSSID']: list(w['stations'][IF].values())[0]}
+    return w
+
+
 def down(w):
     w['ifaces'][IF]['up'] = False
     return w
@@ -172,6 +182,16 @@ def this_module(w):
     (api/counters.json) has them, so a monitor flag's effect is read back as that module reports it."""
     have = set(c['name'] for c in M.counters['counters'])
     return fake.with_live_gauges(w) if set(M.catalog['x-gauges'].values()) <= have else w
+
+
+def ampdu(w):
+    """W whose monitor interface counts A-MPDUs between two reads (the rx_mon_ampdu rows and the fcsfail
+    gauges): 1,000 first MPDUs with 3,000 matches behind them, and 30 MPDUs in 12 runs that matched none."""
+    zero = {'rx_mon_ampdu_head': 5000, 'rx_mon_ampdu_hit': 15000, 'rx_mon_ampdu_orphan': 40,
+            'rx_mon_ampdu_orphan_burst': 4, 'mon_fcsfail_if': 0, 'mon_fcsfail_vif': 0}
+    later = dict(zero, rx_mon_ampdu_head=6000, rx_mon_ampdu_hit=18000, rx_mon_ampdu_orphan=70,
+                 rx_mon_ampdu_orphan_burst=16)
+    return fake.with_counter_reads(w, zero, later)
 
 
 def tele(w):
@@ -320,8 +340,15 @@ def recipes():
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('counters.telemetry', "one tick's telemetry of an interface", tele(lone()), {'ifname': IF}, (), OK),
+        ('counters.watch', 'two seconds of a monitor interface receiving A-MPDUs', ampdu(lone()),
+         {'ifname': IF, 'duration_ms': 2000}, (), OK),
+        ('counters.watch', 'a gauge named as a counter', this_module(lone()), {'ifname': IF, 'duration_ms': 10,
+                                                               'names': ['mon_fcsfail_if']},
+         (), 'invalid_argument'),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
+        ('station.link', 'a station associated with an AP', linked(lone()), {'ifname': IF}, (), OK),
+        ('station.link', 'a monitor interface, linked to nothing', lone(), {'ifname': IF}, (), OK),
         # the time a scan takes is the machine's, so an answer would differ on each run: the example is a refusal
         ('scan.run', 'a station interface whose link is down', down(station(lone())), {'ifname': IF},
          ('transmit',), 'wrong_state'),

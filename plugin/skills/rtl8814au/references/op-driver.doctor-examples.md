@@ -29,166 +29,48 @@ Its `result`:
     "rtw_api": "1.6+0512b244a009"
   },
   "ops": {
-    "adapter.capabilities": {
-      "may_run": true,
-      "reason": null
-    },
-    "adapter.list": {
-      "may_run": true,
-      "reason": null
-    },
-    "adapter.set_wiphy_params": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "adapter.wiphy_params": {
-      "may_run": true,
-      "reason": null
-    },
-    "ap.status": {
-      "may_run": true,
-      "reason": null
-    },
-    "counters.read": {
-      "may_run": true,
-      "reason": null
-    },
-    "counters.telemetry": {
-      "may_run": true,
-      "reason": null
-    },
-    "driver.doctor": {
-      "may_run": true,
-      "reason": null
-    },
-    "driver.identity": {
-      "may_run": true,
-      "reason": null
-    },
-    "events.watch": {
-      "may_run": true,
-      "reason": null
-    },
-    "iface.add_monitor": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.del": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.info": {
-      "may_run": true,
-      "reason": null
-    },
-    "iface.list": {
-      "may_run": true,
-      "reason": null
-    },
-    "iface.send_frame": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_bitrates": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_channel": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_mac": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_monitor_flags": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_power_save": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_txpower": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "iface.set_type": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "link.set_state": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "manifest.get": {
-      "may_run": true,
-      "reason": null
-    },
-    "monitor.capture": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_RAW"
-    },
-    "monitor.exchange": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_RAW"
-    },
-    "monitor.inject": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_RAW"
-    },
-    "monitor.profile": {
-      "may_run": true,
-      "reason": null
-    },
-    "monitor.sample": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_RAW"
-    },
-    "ops.list": {
-      "may_run": true,
-      "reason": null
-    },
-    "params.read": {
-      "may_run": true,
-      "reason": null
-    },
-    "params.set": {
-      "may_run": true,
-      "reason": null
-    },
-    "reg.get": {
-      "may_run": true,
-      "reason": null
-    },
-    "reg.set": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "scan.results": {
-      "may_run": true,
-      "reason": null
-    },
-    "scan.run": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "sta.connect": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "sta.disconnect": {
-      "may_run": false,
-      "reason": "this process lacks CAP_NET_ADMIN"
-    },
-    "sta.status": {
-      "may_run": true,
-      "reason": null
-    },
-    "station.list": {
-      "may_run": true,
-      "reason": null
-    }
+    "adapter.capabilities": {"may_run": true, "reason": null},
+    "adapter.list": {"may_run": true, "reason": null},
+    "adapter.set_wiphy_params": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "adapter.wiphy_params": {"may_run": true, "reason": null},
+    "ap.status": {"may_run": true, "reason": null},
+    "counters.read": {"may_run": true, "reason": null},
+    "counters.telemetry": {"may_run": true, "reason": null},
+    "counters.watch": {"may_run": true, "reason": null},
+    "driver.doctor": {"may_run": true, "reason": null},
+    "driver.identity": {"may_run": true, "reason": null},
+    "events.watch": {"may_run": true, "reason": null},
+    "iface.add_monitor": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.del": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.info": {"may_run": true, "reason": null},
+    "iface.list": {"may_run": true, "reason": null},
+    "iface.send_frame": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_bitrates": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_channel": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_mac": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_monitor_flags": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_power_save": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_txpower": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "iface.set_type": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "link.set_state": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "manifest.get": {"may_run": true, "reason": null},
+    "monitor.capture": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"},
+    "monitor.exchange": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"},
+    "monitor.inject": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"},
+    "monitor.profile": {"may_run": true, "reason": null},
+    "monitor.sample": {"may_run": false, "reason": "this process lacks CAP_NET_RAW"},
+    "ops.list": {"may_run": true, "reason": null},
+    "params.read": {"may_run": true, "reason": null},
+    "params.set": {"may_run": true, "reason": null},
+    "reg.get": {"may_run": true, "reason": null},
+    "reg.set": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "scan.results": {"may_run": true, "reason": null},
+    "scan.run": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "sta.connect": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "sta.disconnect": {"may_run": false, "reason": "this process lacks CAP_NET_ADMIN"},
+    "sta.status": {"may_run": true, "reason": null},
+    "station.link": {"may_run": true, "reason": null},
+    "station.list": {"may_run": true, "reason": null}
   },
   "problems": [
     "this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)",

@@ -31,9 +31,10 @@ CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
-# iface.send_frame's tool re-pinned them.
-ANTHROPIC_SHA256 = '9c3428928f20343faed67b2a8f8141b1bef081253efd0c8a5d968cce90d00a24'
-OPENAI_SHA256 = '22855dea56d160df4ef4c69b44c8982b4d83449bbcc64d56709743a7b013f0a0'
+# iface.send_frame's tool re-pinned them; so did monitor.capture's snaplen bound (the 32-bit snap
+# length a capture file stores) and the counters.watch and station.link tools.
+ANTHROPIC_SHA256 = '6c664e9a6eb8f1474615d8e7444ac9eb3509ec68b4687ec76fa013ec7d7ef046'
+OPENAI_SHA256 = '9e01d888980e41a9dac2b2df5c0806310a3a57b96138e475d4129196179be9fb'
 
 
 class Stub(object):
@@ -379,6 +380,7 @@ INTENTS = {
     'iface.list': 'list the network interfaces with their MAC addresses',
     'iface.info': 'current frequency and tx power of wlan0',
     'counters.read': 'read the ethtool statistics counters of an interface',
+    'counters.watch': 'estimate how many A-MPDUs lost their first MPDU over a window',
     'counters.telemetry': 'the radio measurements the driver computes every two seconds: false alarms, channel load, noise, offset',
     'params.read': 'show the module parameters and their defaults',
     'monitor.profile': 'which radiotap fields and monitor flags does the interface deliver',
@@ -397,6 +399,7 @@ INTENTS = {
     'reg.set': 'change the regulatory country to DE',
     'params.set': 'write a new value to a module parameter at runtime',
     'station.list': 'which stations are associated with this interface and their signal',
+    'station.link': 'which access point is this interface connected to, its ssid and frequency, like iw link',
     'scan.results': 'which access points and networks did the last scan find nearby',
     'iface.set_power_save': 'turn power save off on this interface',
     'adapter.wiphy_params': 'read the retry limits and RTS threshold this adapter has in force',

@@ -150,6 +150,7 @@ ALIASES = {
     'mode': ('type',), 'operation': ('op',), 'transmit': ('tx',), 'statistics': ('counters',),
     'packet': ('frame',), 'sniff': ('capture', 'sample'), 'offline': ('down',), 'online': ('up',),
     'regdomain': ('regulatory', 'domain'), 'detail': ('info',), 'health': ('doctor',), 'diagnose': ('doctor',),
+    'nearby': ('bss',),
 }
 _ALIASES = dict((_stem(k), tuple(_stem(w) for w in v)) for k, v in ALIASES.items())
 

@@ -114,7 +114,8 @@ def _unknown(got, allowed, where):
                    % ("', '".join(extra), where, len(allowed), ', '.join(allowed)))
 
 
-def _check_mcs(mcs, width_mhz):
+def _mcs_shape(mcs):
+    """The HT rate MCS normalized, its sub-fields defaulted; everything wrong with it at any channel refused."""
     if not isinstance(mcs, dict):
         raise _bad('tx.mcs %r is not an object of the fields it takes (%s)' % (mcs, ', '.join(MCS_KEYS)))
     _unknown(mcs, MCS_KEYS, 'tx.mcs')
@@ -124,8 +125,6 @@ def _check_mcs(mcs, width_mhz):
     bw = mcs.get('bw', 20)
     if bw not in (20, 40):
         raise _bad('tx.mcs.bw %r: HT MCS is sent at 20 or 40 MHz' % (bw,))
-    if bw > width_mhz:
-        raise _bad('tx.mcs.bw %d is wider than the %d MHz channel this interface is tuned to' % (bw, width_mhz))
     stbc = _whole(mcs.get('stbc', 0), 0, 3, 'mcs.stbc', 'STBC is 0 to 3')
     streams = index // 8 + 1
     if stbc and stbc != streams:
@@ -145,34 +144,33 @@ def _check_mcs(mcs, width_mhz):
             'ldpc': _flag(mcs.get('ldpc', False), 'mcs.ldpc'), 'stbc': stbc, 'sideband': sideband}
 
 
-def _check_vht(vht, band, width_mhz):
+def _vht_shape(vht):
+    """The VHT rate VHT normalized, its sub-fields defaulted; everything wrong with it at any channel refused."""
     if not isinstance(vht, dict):
         raise _bad('tx.vht %r is not an object of the fields it takes (%s)' % (vht, ', '.join(VHT_KEYS)))
     _unknown(vht, VHT_KEYS, 'tx.vht')
     for k in ('mcs', 'nss'):
         if k not in vht:
             raise _bad('tx.vht: %r is missing' % (k,))
-    if band != '5ghz':
-        raise _bad('tx.vht on a 2.4 GHz interface: VHT is 5 GHz only')
     mcs = _whole(vht['mcs'], 0, 9, 'vht.mcs', 'a VHT MCS is 0 to 9')
     nss = _whole(vht['nss'], 1, 4, 'vht.nss', 'a VHT frame carries 1 to 4 streams')
     bw = vht.get('bw', 20)
     if bw not in _VHT_BW_BYTE:
         raise _bad('tx.vht.bw %r: VHT is injected at 20, 40 or 80 MHz' % (bw,))
-    if bw > width_mhz:
-        raise _bad('tx.vht.bw %d is wider than the %d MHz channel this interface is tuned to' % (bw, width_mhz))
     # IEEE Std 802.11 leaves MCS 9 undefined at 20 MHz except for 3 streams, and MCS 6 undefined at 80 MHz
     # for 3 streams (the driver refuses both, rtw_inject_resolve_rate, core/rtw_xmit.c)
     if mcs == 9 and bw == 20 and nss != 3:
         raise _bad('tx.vht: VHT MCS 9 at 20 MHz is defined for 3 streams only, not %d' % (nss,))
     if mcs == 6 and bw == 80 and nss == 3:
         raise _bad('tx.vht: VHT MCS 6 at 80 MHz is not defined for 3 streams')
+    # a part no tuning has is refused here; a part the tuned width lacks is check_tx_channel's to refuse
     sideband = vht.get('sideband')
-    if sideband is not None and (bw, sideband, width_mhz) not in _VHT_PART_BYTE:
-        parts = sorted('%r (bw %d on %d MHz)' % (s, b, w) for b, s, w in _VHT_PART_BYTE if w == width_mhz)
-        raise _bad('tx.vht.sideband %r with bw %d: the %d MHz channel this interface is tuned to has %s (the '
-                   'driver refuses a part the tuning does not have)'
-                   % (sideband, bw, width_mhz, ', '.join(parts) if parts else 'no part to place a frame in'))
+    if sideband is not None and (not isinstance(sideband, str)
+                                 or not any(b == bw and s == sideband for b, s, _ in _VHT_PART_BYTE)):
+        parts = sorted('%r (on %d MHz)' % (s, w) for b, s, w in _VHT_PART_BYTE if b == bw)
+        raise _bad('tx.vht.sideband %r with bw %d: %s, whatever the tuning (the driver refuses a part the tuning '
+                   'does not have)' % (sideband, bw, 'a frame of that width goes in %s' % ', '.join(parts) if parts
+                                       else 'a frame of that width has no part of a channel to go in'))
     group_id = vht.get('group_id')
     if group_id is not None:
         group_id = _whole(group_id, 0, GROUP_ID_FIELD_MAX, 'vht.group_id',
@@ -186,15 +184,16 @@ def _check_vht(vht, band, width_mhz):
             'sideband': sideband, 'group_id': group_id, 'partial_aid': partial_aid}
 
 
-def check_tx(tx, band, width_mhz):
-    """TX (the asked transmit vector) normalized for build_tx_header against the interface's BAND ('2ghz',
-    '5ghz') and its tuned WIDTH_MHZ: every key present, each sub-field filled with its default. Anything the
-    driver cannot send as asked is invalid_argument naming the bad part: an unknown key, two rate kinds, a
-    rate off the twelve, CCK on 5 GHz, an MCS or VHT value out of range or wider than the tuned channel, the
-    VHT combinations IEEE leaves undefined, a VHT sideband the tuned width does not have, no_ack together
-    with retries, a retry count past the 6-bit descriptor field. What the driver takes and passes over (an RTS
-    no station answers, an HT half off a 40 MHz tuning, a group id past the descriptor's field) is not
-    refused: ignored_requests() names it."""
+def check_tx_shape(tx):
+    """TX (the asked transmit vector) normalized for build_tx_header as far as TX alone tells: every key
+    present, each sub-field filled with its default. Whatever the driver cannot send as asked on any channel is
+    invalid_argument naming the bad part, in check_tx's order and words: not an object, an unknown key, two
+    rate kinds, a rate off the twelve, a no_ack that is not True or False, a retry count past the 6-bit
+    descriptor field, no_ack together with retries, a protection other than RTS/CTS or CTS-to-self, an MCS or
+    VHT field out of range, an HT half asked of a frame that is not 20 MHz, a VHT part no tuned width has, the
+    VHT combinations IEEE leaves undefined. The band and the tuned width are check_tx_channel's to judge. What
+    the driver takes and passes over (an RTS no station answers, an HT half off a 40 MHz tuning, a group id
+    past the descriptor's field) is not refused: ignored_requests() names it."""
     if not isinstance(tx, dict):
         raise _bad('tx %r is not an object of the fields it takes (%s)' % (tx, ', '.join(TX_KEYS)))
     _unknown(tx, TX_KEYS, 'tx')
@@ -208,8 +207,6 @@ def check_tx(tx, band, width_mhz):
         if rate not in LEGACY_RATES:
             raise _bad('tx.rate_kbps %d is not a rate the driver sends (%s)'
                        % (rate, ' '.join(str(r) for r in LEGACY_RATES)))
-        if band == '5ghz' and rate in CCK_RATES:
-            raise _bad('tx.rate_kbps %d is a CCK rate and 5 GHz has no CCK (the driver refuses it)' % (rate,))
     no_ack = _flag(tx['no_ack'], 'no_ack') if 'no_ack' in tx else False
     retries = _whole(tx['retries'], 0, MAX_RETRIES, 'retries',
                      'the descriptor\'s retry limit is %d to %d' % (0, MAX_RETRIES)) if 'retries' in tx else None
@@ -221,8 +218,8 @@ def check_tx(tx, band, width_mhz):
         raise _bad("tx.protect %r: the protection sent ahead of the frame is 'rts' (RTS/CTS) or 'cts' "
                    "(CTS-to-self)" % (protect,))
     return {'rate_kbps': rate,
-            'mcs': _check_mcs(tx['mcs'], width_mhz) if 'mcs' in tx else None,
-            'vht': _check_vht(tx['vht'], band, width_mhz) if 'vht' in tx else None,
+            'mcs': _mcs_shape(tx['mcs']) if 'mcs' in tx else None,
+            'vht': _vht_shape(tx['vht']) if 'vht' in tx else None,
             'no_ack': no_ack, 'retries': retries, 'protect': protect,
             # not a field of the header: the sending socket asks the kernel for each frame's transmit stamp
             'timestamp': _flag(tx['timestamp'], 'timestamp') if 'timestamp' in tx else False}
@@ -268,6 +265,39 @@ def ignored_requests(ntx, frames, width_mhz, facts):
             out.append(('vht_group', 'a %s, wider than the descriptor\'s field: both go as zero' % ' and '.join(over)))
     order = {r: i for i, r in enumerate(listed)}
     return sorted([x for x in out if x[0] in order], key=lambda x: order[x[0]])
+
+
+def check_tx_channel(ntx, band, width_mhz):
+    """NTX (a vector check_tx_shape normalized) as it stands against the interface's BAND ('2ghz', '5ghz') and
+    its tuned WIDTH_MHZ: CCK on 5 GHz, VHT on 2.4 GHz, an MCS or VHT width wider than the tuned channel and a
+    VHT part the tuned width does not have are invalid_argument naming the bad part. Answers NTX."""
+    rate, mcs, vht = ntx['rate_kbps'], ntx['mcs'], ntx['vht']
+    if band == '5ghz' and rate in CCK_RATES:
+        raise _bad('tx.rate_kbps %d is a CCK rate and 5 GHz has no CCK (the driver refuses it)' % (rate,))
+    if mcs is not None and mcs['bw'] > width_mhz:
+        raise _bad('tx.mcs.bw %d is wider than the %d MHz channel this interface is tuned to'
+                   % (mcs['bw'], width_mhz))
+    if vht is not None and band != '5ghz':
+        raise _bad('tx.vht on a 2.4 GHz interface: VHT is 5 GHz only')
+    if vht is not None and vht['bw'] > width_mhz:
+        raise _bad('tx.vht.bw %d is wider than the %d MHz channel this interface is tuned to'
+                   % (vht['bw'], width_mhz))
+    if vht is not None and vht['sideband'] is not None \
+            and (vht['bw'], vht['sideband'], width_mhz) not in _VHT_PART_BYTE:
+        parts = sorted('%r (bw %d on %d MHz)' % (s, b, w) for b, s, w in _VHT_PART_BYTE if w == width_mhz)
+        raise _bad('tx.vht.sideband %r with bw %d: the %d MHz channel this interface is tuned to has %s (the '
+                   'driver refuses a part the tuning does not have)'
+                   % (vht['sideband'], vht['bw'], width_mhz,
+                      ', '.join(parts) if parts else 'no part to place a frame in'))
+    return ntx
+
+
+def check_tx(tx, band, width_mhz):
+    """TX (the asked transmit vector) normalized for build_tx_header against the interface's BAND ('2ghz',
+    '5ghz') and its tuned WIDTH_MHZ: every key present, each sub-field filled with its default. Anything the
+    driver cannot send as asked is invalid_argument naming the bad part: first what TX alone shows
+    (check_tx_shape), then what the band and the tuned width show (check_tx_channel)."""
+    return check_tx_channel(check_tx_shape(tx), band, width_mhz)
 
 
 def build_tx_header(tx):

@@ -19,22 +19,29 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "bssid": {
+      "description": "the BSS the station was linked to before the roam: the one it was linked to when the watch opened, or the one a successful connect or the roam before named since; null when it was linked to none (a disconnect or a failed connect since) (roam)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "center_freq1": {
-      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "freq": {
-      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -70,7 +77,7 @@ Parent skill: rtl8814au
           "type": "null"
         }
       ],
-      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"

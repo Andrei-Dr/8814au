@@ -143,15 +143,94 @@ def test_frames_the_kernel_refused_are_reported_and_nothing_is_heard():
 
 # ---- the deadline ----
 
-def test_the_window_cut_by_the_calls_deadline_warns_and_says_so():
-    env, _ = one({'window_ms': 5000}, timeout_ms=150)
+class _RunClock(object):
+    """One clock for the op, the deadline and the fake: it moves only by each read and each sleep, so how loaded
+    the host is never shows in a run."""
+
+    def __init__(self):
+        self.t = 10 ** 12
+
+    def _read(self):
+        self.t += 1000
+        return self.t
+
+    def monotonic(self):
+        return self._read() / 1e9
+
+    def monotonic_ns(self):
+        return self._read()
+
+    def time_ns(self):
+        return 1765238400 * 10 ** 9 + self._read()
+
+    def time(self):
+        return self.time_ns() / 1e9
+
+    def sleep(self, seconds):
+        self.t += int(seconds * 1e9)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def on_run_clock(monkeypatch, opening=0.0, late=0.0, **kw):
+    """one() with every clock the call reads on a _RunClock; the capture takes OPENING seconds to open, each of
+    its waits returns LATE seconds after it was due (a loaded host's scheduler) and it takes as long to close."""
+    from rtl8814au import op_monitor
+    clock = _RunClock()
+    for mod in (op_monitor, ops):
+        monkeypatch.setattr(mod, 'time', clock)
+    monkeypatch.setattr(fake, '_time', clock)
+    stream = fake.FakeTransport.stream
+
+    class Slow(object):
+        def __init__(self, cap):
+            self._cap = cap
+
+        def frames(self, timeout_ms=None):
+            got = self._cap.frames(timeout_ms=timeout_ms)
+            clock.sleep(late)
+            return got
+
+        def close(self):
+            clock.sleep(late)
+            return self._cap.close()
+
+        def __getattr__(self, name):
+            return getattr(self._cap, name)
+
+    def slow_stream(self, *a, **k):
+        clock.sleep(opening)
+        return Slow(stream(self, *a, **k))
+    monkeypatch.setattr(fake.FakeTransport, 'stream', slow_stream)
+    return one(**kw)
+
+
+def test_the_window_cut_by_the_calls_deadline_warns_and_says_so(monkeypatch):
+    env, _ = on_run_clock(monkeypatch, params={'window_ms': 5000}, timeout_ms=150)
     res = valid(env)
     assert res['stopped_at_deadline'] is True
-    assert any('window_ms 5000 is cut to' in w and 'timeout_ms' in w for w in env['warnings'])
+    assert any('window_ms 5000 is cut to 14' in w and 'timeout_ms' in w for w in env['warnings']), env['warnings']
 
 
-def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline():
-    env, _ = one({'window_ms': 50}, timeout_ms=1000)
+def test_a_window_cut_at_the_deadline_answers_its_cut_however_late_its_last_wait_returns(monkeypatch):
+    # the window runs to the call's deadline and a loaded host wakes it past it: nothing after the window may
+    # be a call that checks the deadline, or the op answers timeout for a window that was heard
+    env, _ = on_run_clock(monkeypatch, late=1.0, params={'window_ms': 5000}, timeout_ms=150)
+    assert valid(env)['stopped_at_deadline'] is True
+    assert any('window_ms 5000 is cut to' in w for w in env['warnings']), env['warnings']
+
+
+def test_a_capture_slower_to_open_than_the_timeout_answers_timeout_with_nothing_sent(monkeypatch):
+    # the send checks the deadline before it goes out: an op whose start outlives timeout_ms sends nothing
+    env, t = on_run_clock(monkeypatch, opening=0.2, params={'window_ms': 5000}, timeout_ms=150)
+    message = fail(env, 'timeout')
+    assert 'nothing more was sent' in message and 'sent before it' not in message
+    assert t.calls.count(('packet', 'wlan0')) == 1          # the capture opened; no send followed it
+
+
+def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline(monkeypatch):
+    env, _ = on_run_clock(monkeypatch, params={'window_ms': 50}, timeout_ms=1000)
     assert valid(env)['stopped_at_deadline'] is False and env['warnings'] == []
 
 

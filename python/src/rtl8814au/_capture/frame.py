@@ -256,6 +256,32 @@ class CaptureReport(object):
         return 'CaptureReport(%r)' % (self.to_json(),)
 
 
+class Tally(object):
+    """The numbers of a closed ring that CaptureReport.of reads, kept apart from the ring: what the radio host's
+    half of a relayed capture sends with its frames, so the report is built on the other host from the same
+    numbers (to_json() and from_json() are that wire form)."""
+    __slots__ = ('frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped', 'ring_freezes',
+                 'accounting', 'block_bytes', 'blocks', 'retire_ms', 'max_block_hold_ms', 'blocks_seen',
+                 'blocks_timed_out', 'netdev_rx_dropped', 'mac_window')
+
+    @classmethod
+    def of(cls, ring):
+        self = cls()
+        for key in cls.__slots__:
+            setattr(self, key, getattr(ring, key))
+        return self
+
+    def to_json(self):
+        return dict((key, getattr(self, key)) for key in self.__slots__)
+
+    @classmethod
+    def from_json(cls, doc):
+        self = cls()
+        for key in cls.__slots__:
+            setattr(self, key, doc[key])
+        return self
+
+
 def no_signal_of(frames, ampdu):
     """The report's no_signal for FRAMES frames without a signal field, AMPDU of them with an A-MPDU status."""
     return {'frames': frames, 'ampdu': ampdu, 'unknown': frames - ampdu}

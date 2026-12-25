@@ -35,6 +35,7 @@ Parent skill: rtl8814au
 - [op-counters.read.md](op-counters.read.md): The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.
 - [op-counters.telemetry-examples.md](op-counters.telemetry-examples.md): The catalog's examples of `counters.telemetry`: each call and its answer.
 - [op-counters.telemetry.md](op-counters.telemetry.md): The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
+- [op-counters.watch.md](op-counters.watch.md): Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU.
 - [op-driver.doctor-examples.md](op-driver.doctor-examples.md): The catalog's examples of `driver.doctor`: each call and its answer.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
@@ -69,6 +70,7 @@ Parent skill: rtl8814au
 - [op-sta.connect.md](op-sta.connect.md): Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
 - [op-sta.disconnect.md](op-sta.disconnect.md): Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
 - [op-sta.status.md](op-sta.status.md): The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
+- [op-station.link.md](op-station.link.md): What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer.
 - [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
 
 ## Schemas
@@ -96,7 +98,9 @@ Parent skill: rtl8814au
 - [schema-ChanWidth.md](schema-ChanWidth.md): nl80211's channel widths as iface.info writes a word (MHz where the name is a number); which ones an adapter offers is its own to say (adapter.capabilities bands.<band>.widths)
 - [schema-ChanWidthResult.md](schema-ChanWidthResult.md): ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Channel.md](schema-Channel.md): The `Channel` schema of the catalog.
+- [schema-CounterDelta.md](schema-CounterDelta.md): The `CounterDelta` schema of the catalog.
 - [schema-Counters.md](schema-Counters.md): The `Counters` schema of the catalog.
+- [schema-CountersWatch.md](schema-CountersWatch.md): The `CountersWatch` schema of the catalog.
 - [schema-CrcShare.md](schema-CrcShare.md): a PHY type's CRC32 verdicts of the last tick period; null when its rows are missing
 - [schema-CtrlDir.md](schema-CtrlDir.md): An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds
 - [schema-DfsRegion.md](schema-DfsRegion.md): nl80211's DFS regions
@@ -110,7 +114,7 @@ Parent skill: rtl8814au
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
 - [schema-Event.md](schema-Event.md): The `Event` schema of the catalog.
 - [schema-EventData.md](schema-EventData.md): What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.
-- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link). Event.cmd names the command behind the kind
+- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link), and the channel changes the SDK observed by polling the interfaces' channels (channel). Event.cmd names the command behind the kind
 - [schema-EventOld.md](schema-EventOld.md): The old value of what an event changed, per kind, from the snapshot the watch read after it joined its groups and each event since: a field the watch did not know is null and named in the event's absent as old.<field>, and a field of another kind is not present at all.
 - [schema-EventWatch.md](schema-EventWatch.md): The `EventWatch` schema of the catalog.
 - [schema-Exchange.md](schema-Exchange.md): What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are stamped by the transport for the instant the kernel took each frame's bytes, waits included. These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference from the send the pacing plan places the frame at (send k begins interval_ms*k after the first, the loop's own rule), sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last one, on the real send stamps; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.
@@ -119,6 +123,7 @@ Parent skill: rtl8814au
 - [schema-Frame.md](schema-Frame.md): One received frame. len = bytes on the interface (radiotap + 802.11, FCS included when rtap.fcs_included); cap_len = bytes stored (cap_len < len: cut on purpose, e.g. payload=false keeps the radiotap header only). rtap is null when the header does not parse, and rtap_error says why; such a frame is still returned. rtap_raw, dot11 (hex) and fcs_len only with payload=true.
 - [schema-FrameSent.md](schema-FrameSent.md): One frame iface.send_frame handed to cfg80211, and what the kernel answered about it: the cookie and the TX status event of that cookie.
 - [schema-Freq.md](schema-Freq.md): MHz
+- [schema-HeadLoss.md](schema-HeadLoss.md): the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status, from the deltas of rx_mon_ampdu_head, _hit, _orphan and _orphan_burst
 - [schema-Identity.md](schema-Identity.md): The `Identity` schema of the catalog.
 - [schema-IfaceDeleted.md](schema-IfaceDeleted.md): The `IfaceDeleted` schema of the catalog.
 - [schema-IfaceInfo.md](schema-IfaceInfo.md): The `IfaceInfo` schema of the catalog.
@@ -146,6 +151,7 @@ Parent skill: rtl8814au
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
 - [schema-Passphrase.md](schema-Passphrase.md): text with no control characters (the SDK's guard: 1 to 8192 characters, one control command's worth, any script); the bounds that bite are the daemon's, measured in bytes, which the op checks against the security: a WPA2 passphrase is 8 to 63 bytes of it, an SAE password 1 to 8192 bytes
 - [schema-PowerSave.md](schema-PowerSave.md): The `PowerSave` schema of the catalog.
+- [schema-ReceiveFilter.md](schema-ReceiveFilter.md): whether the interface read takes frames with an FCS error (the gauges mon_fcsfail_if and mon_fcsfail_vif, read with each read of the counters), which changes what head and orphan count
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.
@@ -166,6 +172,7 @@ Parent skill: rtl8814au
 - [schema-StaSecurity.md](schema-StaSecurity.md): open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional
 - [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
+- [schema-StationLink.md](schema-StationLink.md): The `StationLink` schema of the catalog.
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-Telemetry.md](schema-Telemetry.md): The `Telemetry` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

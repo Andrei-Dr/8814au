@@ -1,0 +1,6 @@
+{
+  "about": "The ops a released skill reference op-<namespace>.md served, per namespace. A client reads a reference by its name (rtl8814au://skill/references/<name>), so a served name never goes away in an additive bump: when ops added to a namespace make its file too long, docs.py keeps this file with these ops and gives only the added ops their own op-<op>.md. Add a namespace here when an addition would split a released namespace file.",
+  "kept": {
+    "station": ["station.list"]
+  }
+}

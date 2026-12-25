@@ -1,4 +1,10 @@
 {
+ "monitor.capture (frames written to a new pcap or pcapng file) is in the catalog as pending: this release has no method or tool for it, and a call answers unavailable with nothing opened": {
+  "dropped": "no longer true: monitor.capture is a catalog method the SDK implements; capturing-frames.md says what it writes and where a relay writes it"
+ },
+ "its catalog entry is the contract it will keep": {
+  "dropped": "part of the same pending note, no longer true"
+ },
  "--dry-run (python dryrun=true) returns the request it would send and the capability verdict, and sends nothing": {
   "restated": [
    [

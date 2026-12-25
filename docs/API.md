@@ -70,11 +70,13 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `ap.status` | `Interface.ap.status` | read | none | yes | 1.0 | The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time. |
 | `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
 | `sta.disconnect` | `Interface.sta.disconnect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it). |
-| `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it. |
+| `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it. |
 | `adapter.wiphy_params` | `Adapter.wiphy_params` | read | none | yes | 1.5 | Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside. |
 | `adapter.set_wiphy_params` | `Adapter.set_wiphy_params` | reversible | CAP_NET_ADMIN | yes | 1.5 | Set the wiphy parameters, as iw phy PHY set retry short N long N \| rts N\|off \| frag N\|off \| coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params). |
 | `iface.set_bitrates` | `Interface.set_bitrates` | reversible | CAP_NET_ADMIN | yes | 1.5 | Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 \| lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask. |
 | `iface.send_frame` | `Interface.send_frame` | transmit | CAP_NET_ADMIN | no | 1.6 | Send one management frame through cfg80211's own transmit path (NL80211_CMD_FRAME, the command wpa_supplicant and hostapd use for theirs): the caller's bytes go to the kernel as they are, on the interface's channel or on the frequency given, and the op answers the cookie the kernel's reply names for the frame and its TX status (acked or not) as the driver reported it, within the call's timeout. |
+| `counters.watch` | `Interface.counters.watch` | read | none | yes | 1.3 | Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU. |
+| `station.link` | `Interface.station.link` | read | none | yes | 1.3 | What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer. |
 
 ### driver.identity
 
@@ -221,6 +223,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "counters.watch": {
+      "may_run": true,
+      "reason": null
+    },
     "driver.doctor": {
       "may_run": true,
       "reason": null
@@ -346,6 +352,10 @@ Its `result`:
       "reason": "this process lacks CAP_NET_ADMIN"
     },
     "sta.status": {
+      "may_run": true,
+      "reason": null
+    },
+    "station.link": {
       "may_run": true,
       "reason": null
     },
@@ -559,7 +569,7 @@ Its `result`:
       "privilege": "none",
       "reason": null,
       "safety": "read",
-      "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
+      "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it."
     },
     {
       "available": true,
@@ -568,6 +578,22 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside."
+    },
+    {
+      "available": true,
+      "name": "counters.watch",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU."
+    },
+    {
+      "available": true,
+      "name": "station.link",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer."
     }
   ]
 }
@@ -1835,7 +1861,7 @@ Parameters:
 | `ifname` | yes | [Ifname](#ifname) | - |
 | `path` | yes | `{"pattern": "^/", "type": "string"}` | - |
 | `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of "pcapng", "pcap" |
-| `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` | set by the SDK (a byte count of at least one): >= 1 |
+| `snaplen` | no | `{"maximum": 4294967295, "minimum": 1, "type": "integer", "x-policy": "a byte count a capture file's 32-bit snap length holds"}` | set by the SDK (a byte count a capture file's 32-bit snap length holds): 1..4294967295 |
 | `duration_ms` | no | `{"maximum": 3600000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one capture's length"}` | set by the SDK (an SDK bound on one capture's length): 1..3600000 |
 | `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): >= 1 |
 | `max_bytes` | no | `{"minimum": 4096, "type": "integer", "x-policy": "a file must hold its headers"}` | set by the SDK (a file must hold its headers): >= 4096 |
@@ -4078,9 +4104,9 @@ Its `result`:
 
 ### events.watch
 
-Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it.
+Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it.
 
-The watch joins the multicast groups its kinds need - nl80211's mlme, config and regulatory groups on one socket, rtnetlink's link group (RTMGRP_LINK) on a socket of its own; the result's groups and rtnetlink name every group the watch joined - and reads them for duration_ms, delivering only this adapter's messages: one whose wiphy attribute is the adapter's wiphy, or one that carries no wiphy and an ifindex of an interface of the adapter (the channel-switch, station and link messages send only an ifindex, and a watch of any of them joins the config group too, whether or not an interface kind was asked for, because the interface set is what recognizes those messages and it must stay current); every other message is dropped without a trace. The adapter's interfaces are those it had when the watch opened, plus each one an interface-added message of this wiphy names since, minus each one removed after its own event: the watch reads those naming messages whenever its kinds can be attributed by ifindex, whether or not iface_new was asked for, and a watch of other kinds keeps the set it read when it opened. A regulatory change that names another wiphy is dropped; one that names no wiphy is the kernel's own domain changing, which changes this adapter's rules too, and is delivered with wiphy null. What is visible this way: the connect result (its status code; a failed connect arrives as status code 1 with timed_out true and the timeout_reason), a roam, a disconnect (reason_code when the kernel sent one - this driver's private reasons reach the wire as none; by_ap says who ended the session), a station joining or leaving the adapter in AP mode, a channel switch (ch_switch_started when it is announced, ch_switch when it is done) and a MIC failure; an interface added to or removed from the adapter, and one changing its type (iface_type: the kernel sends it only for a type change); a link of an interface of the adapter going up or down (link: a link message whose up state differs from the one the watch knows; one that leaves it as it was is no event); and a regulatory change with its initiator, the type of the domain it set and, for a country domain only, its alpha2 (reg_change). What is not: authentication and association frames (they reach the socket registered for management frames unicast, never in the multicast groups), SAE commit and confirm, and the 4-way handshake (EAPOL travels as data). A channel or width change comes as an event only through the channel-switch notifiers; whether setting a channel (iface.set_channel) emits any event is not claimed. Old values: after joining its groups the watch reads a snapshot, only as far as the asked kinds need - each interface's type and channel, for link whether it is up, for reg_change the alpha2 of the kernel's domain and of the adapter's own - and an event that changes one of them carries the value before it in old: the channel for ch_switch and ch_switch_started, the type for iface_type, the link state for link, the alpha2 for reg_change (the adapter's own when the event names this wiphy, else the kernel's); every other kind has old null. Each such event moves the snapshot, also one whose kind was not asked for when its group is joined, so the next event's old is this one's new; an announced switch (ch_switch_started) does not move it, the completed one does. The groups are joined before the snapshot is read, so no change between the two is lost: a message that arrived meanwhile is applied after the snapshot, and its old can then already equal its new. An old field the watch did not know is null and named in absent as old.<field>. Every field the kernel did not send is null with its name in the event's absent; a flag attribute reads false when absent and is never absent; req_ie, resp_ie and key_seq are hex text. emitted_by is driver when the loaded module calls a cfg80211 sender of that kind (api/nl80211.json says which it calls) and kernel when it calls none. overruns counts the times a socket buffer of the watch overran while watching, both sockets together - each loses an unknown number of events - and the watch then says lost with a warning that the list is incomplete. t_ms and elapsed_ms are counted from the opening of the first subscription; the watch ends early at max_events, and duration_ms is cut to the time the call has left with a warning.
+The watch joins the multicast groups its kinds need - nl80211's mlme, config and regulatory groups on one socket, rtnetlink's link group (RTMGRP_LINK) on a socket of its own; the result's groups and rtnetlink name every group the watch joined - and reads them for duration_ms, delivering only this adapter's messages: one whose wiphy attribute is the adapter's wiphy, or one that carries no wiphy and an ifindex of an interface of the adapter (the channel-switch, station and link messages send only an ifindex, and a watch of any of them joins the config group too, whether or not an interface kind was asked for, because the interface set is what recognizes those messages and it must stay current); every other message is dropped without a trace. The adapter's interfaces are those it had when the watch opened, plus each one an interface-added message of this wiphy names since, minus each one removed after its own event: the watch reads those naming messages whenever its kinds can be attributed by ifindex, whether or not iface_new was asked for, and a watch of other kinds keeps the set it read when it opened. A regulatory change that names another wiphy is dropped; one that names no wiphy is the kernel's own domain changing, which changes this adapter's rules too, and is delivered with wiphy null. What is visible this way: the connect result (its status code; a failed connect arrives as status code 1 with timed_out true and the timeout_reason), a roam, a disconnect (reason_code when the kernel sent one - this driver's private reasons reach the wire as none; by_ap says who ended the session), a station joining or leaving the adapter in AP mode, a channel switch (ch_switch_started when it is announced, ch_switch when it is done) and a MIC failure; an interface added to or removed from the adapter, and one changing its type (iface_type: the kernel sends it only for a type change); a link of an interface of the adapter going up or down (link: a link message whose up state differs from the one the watch knows; one that leaves it as it was is no event); and a regulatory change with its initiator, the type of the domain it set and, for a country domain only, its alpha2 (reg_change). What is not: authentication and association frames (they reach the socket registered for management frames unicast, never in the multicast groups), SAE commit and confirm, and the 4-way handshake (EAPOL travels as data). A channel or width change comes as a kernel event only through the channel-switch notifiers; setting a channel on a monitor interface (iface.set_channel), or a move by the driver, sends none, so a watch whose kinds name channel (the default watch does not poll) polls the adapter's interfaces' channels (one GET_INTERFACE dump each channel_poll_ms, at least 100 ms, from the opening, and one more when the window ends; channel_polls counts them) and delivers each change it observed as a channel event with the new channel in data and the one before in old, emitted_by sdk_poll, cmd NL80211_CMD_GET_INTERFACE and t_ms the time of the poll: a change and its undoing between two polls is not seen, and a channel that appears or goes (an interface without a channel) is a change too. An interface the poll finds first joins the set with no event. A channel-switch message moves the channel the poll compares with, so a switch read as a message is not reported again by the next poll; a switch a poll saw before its message was read is still one event: a watch that delivers ch_switch drops the poll's channel event and gives the ch_switch event the channel before the switch in old, a watch that does not keeps the channel event. Old values: after joining its groups the watch reads a snapshot, only as far as the asked kinds need - each interface's type and channel, for link whether it is up, for reg_change the alpha2 of the kernel's domain and of the adapter's own, for roam the BSS each station interface is linked to (the BSS cfg80211 holds as its link, read as station.link reads it, one dump per station interface) - and an event that changes one of them carries the value before it in old: the channel for ch_switch and ch_switch_started, the type for iface_type, the link state for link, the alpha2 for reg_change (the adapter's own when the event names this wiphy, else the kernel's), the BSS the station was linked to for roam (a watch of roam also reads connect and disconnect to keep it: a successful connect links the station to its BSS, a failed or timed-out connect and a disconnect leave it linked to none); every other kind has old null. Each such event moves the snapshot, also one whose kind was not asked for when its group is joined, so the next event's old is this one's new; an announced switch (ch_switch_started) does not move it, the completed one does. The groups are joined before the snapshot is read, so no change between the two is lost: a message that arrived meanwhile is applied after the snapshot, and its old can then already equal its new. An old field the watch did not know is null and named in absent as old.<field>. Every field the kernel did not send is null with its name in the event's absent; a flag attribute reads false when absent and is never absent; req_ie, resp_ie and key_seq are hex text. emitted_by is driver when the loaded module calls a cfg80211 sender of that kind (api/nl80211.json says which it calls) and kernel when it calls none. overruns counts the times a socket buffer of the watch overran while watching, both sockets together - each loses an unknown number of events - and the watch then says lost with a warning that the list is incomplete. t_ms and elapsed_ms are counted from the opening of the first subscription; the watch ends early at max_events, and duration_ms is cut to the time the call has left with a warning (a watch of channel keeps back 500 ms of it, the time its last poll needs, so the window's end still answers before the call's timeout_ms).
 
 | | |
 |:---|:---|
@@ -4089,8 +4115,8 @@ The watch joins the multicast groups its kinds need - nl80211's mlme, config and
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `events_watch` |
-| Python | `Adapter(adapter).events.watch(duration_ms, *, max_events=256, kinds=None, timeout_ms=None)` |
-| Python, client | `client().events.watch(adapter, duration_ms, *, max_events=256, kinds=None, timeout_ms=None)` |
+| Python | `Adapter(adapter).events.watch(duration_ms, *, max_events=256, kinds=None, channel_poll_ms=1000, timeout_ms=None)` |
+| Python, client | `client().events.watch(adapter, duration_ms, *, max_events=256, kinds=None, channel_poll_ms=1000, timeout_ms=None)` |
 | Tool | `rtl8814au_events_watch`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -4110,6 +4136,7 @@ The watch joins the multicast groups its kinds need - nl80211's mlme, config and
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_REG_INITIATOR", "NL80211_ATTR_REG_TYPE", "NL80211_ATTR_REG_ALPHA2", "NL80211_ATTR_WIPHY_SELF_MANAGED_REG"], "cmd": "NL80211_CMD_WIPHY_REG_CHANGE", "requests": ["nl80211's regulatory multicast group: a wiphy's own regulatory domain changed"]}` |
 | Transport | rtnetlink `{"attrs": ["IFF_UP"], "msg": "RTM_NEWLINK"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_REG"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
 | Errors | `not_found`, `not_our_driver`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
@@ -4120,6 +4147,7 @@ Parameters:
 | `duration_ms` | yes | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 1 |
 | `max_events` | no | `{"default": 256, "maximum": 4096, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): 1..4096 |
 | `kinds` | no | `{"anyOf": [{"items": {"$ref": "#/components/schemas/EventKind"}, "minItems": 1, "type": "array"}, {"type": "null"}], "default": null}` | - |
+| `channel_poll_ms` | no | `{"default": 1000, "minimum": 100, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 100 |
 
 Result `events`: [EventWatch](#eventwatch)
 
@@ -4135,6 +4163,7 @@ Its `result`:
 
 ```json
 {
+  "channel_polls": 0,
   "elapsed_ms": 0,
   "ended": "max_events",
   "events": [
@@ -4491,6 +4520,279 @@ Refused, nothing sent; the error envelope (abridged):
   },
   "ok": false,
   "op": "iface.send_frame"
+}
+```
+
+### counters.watch
+
+Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU.
+
+The counters are read, the op waits duration_ms, and they are read again; each counter (kind counter in api/counters.json) comes with both values and the delta. A window is not valid when the two reads do not count in one record: the epoch changed, or a counter went backward; deltas and the estimate are then null, never negative. head_loss estimates, from the four monitor A-MPDU counters, the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status: b = orphan_burst / (orphan_burst + head), with its Wilson 95 % interval, and m, the share of aggregated MPDUs that had neither a PHY status of their own nor a match. Both are lower bounds: two such A-MPDUs in a row with one transmitter, rate and scrambler seed count as one, and an MPDU behind a lost first MPDU can match the A-MPDU before it. The counters move only for frames monitor mode delivers to the adapter interface (read_from), also when the op is called on a vif. Their meaning depends on the receive filter: with fcsfail (mon_fcsfail_if 1) a first MPDU with a bad FCS counts as head; without it such an MPDU is not taken, and its A-MPDU counts as one whose first MPDU did not arrive. A counter this module does not have is named in head_loss.absent, never read as 0.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.3 |
+| Conformance case | `counters_watch` |
+| Python | `Interface(ifname).counters.watch(duration_ms, *, names=None, timeout_ms=None)` |
+| Python, client | `client().counters.watch(ifname, duration_ms, *, names=None, timeout_ms=None)` |
+| Tool | `rtl8814au_counters_watch`; options: timeout_ms |
+| Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `duration_ms` | yes | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 1 |
+| `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
+
+Result `watch`: [CountersWatch](#counterswatch)
+
+Example: two seconds of a monitor interface receiving A-MPDUs
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `counters.watch`, args `{"duration_ms": 2000, "ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au counters.watch --args '{"duration_ms": 2000, "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "counters": [
+    {
+      "delta": 0,
+      "end": 1,
+      "name": "rx_drop_agg_chain",
+      "start": 1,
+      "unit": "transfers"
+    },
+    {
+      "delta": 0,
+      "end": 2,
+      "name": "rx_skip_crc_err",
+      "start": 2,
+      "unit": "frames"
+    },
+    {
+      "delta": 0,
+      "end": 3,
+      "name": "tx_acked",
+      "start": 3,
+      "unit": "frames"
+    },
+    {
+      "delta": 1000,
+      "end": 6000,
+      "name": "rx_mon_ampdu_head",
+      "start": 5000,
+      "unit": "PPDUs"
+    },
+    {
+      "delta": 3000,
+      "end": 18000,
+      "name": "rx_mon_ampdu_hit",
+      "start": 15000,
+      "unit": "MPDUs"
+    },
+    {
+      "delta": 30,
+      "end": 70,
+      "name": "rx_mon_ampdu_orphan",
+      "start": 40,
+      "unit": "MPDUs"
+    },
+    {
+      "delta": 12,
+      "end": 16,
+      "name": "rx_mon_ampdu_orphan_burst",
+      "start": 4,
+      "unit": "PPDUs"
+    }
+  ],
+  "elapsed_ms": 2000,
+  "epoch": {
+    "boot_id": "00000000-0000-4000-8000-000000000000",
+    "ifindex": 319,
+    "rtw_api": "1.6+0512b244a009",
+    "srcversion": "0123456789ABCDEF0123456",
+    "usb_devnum": 3
+  },
+  "head_loss": {
+    "absent": [],
+    "b": 0.011857707509881422,
+    "b_high": 0.020611547512268392,
+    "b_low": 0.006795875062274724,
+    "m": 0.007444168734491315,
+    "mpdus_per_burst": 3.9822134387351777,
+    "n": 1012,
+    "reason": null
+  },
+  "invalid_reason": null,
+  "read_from": "wlan0",
+  "receive_filter": {
+    "changed": false,
+    "mon_fcsfail_if": 0,
+    "mon_fcsfail_vif": 0,
+    "state": "default"
+  },
+  "valid": true
+}
+```
+
+Example: a gauge named as a counter
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, fcsfail_gauges, files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `counters.watch`, args `{"duration_ms": 10, "ifname": "wlan0", "names": ["mon_fcsfail_if"]}`.
+
+CLI: `python -m rtl8814au counters.watch --args '{"duration_ms": 10, "ifname": "wlan0", "names": ["mon_fcsfail_if"]}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "invalid_argument",
+    "hint": "counters.read reads gauges and thresholds as they are now"
+  },
+  "ok": false,
+  "op": "counters.watch"
+}
+```
+
+### station.link
+
+What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer.
+
+The link is the GET_SCAN entry of this interface that carries a status (cfg80211 puts one only on the BSS the interface is authenticated with, linked to or joined to); its BSSID, SSID (from the entry's SSID element), frequency and beacon interval come from that entry, and station is that AP's own entry, read with GET_STATION of that BSSID, in the shape station.list gives each peer. No entry with a status is connected false with every other field null, not an error: a monitor interface, the monitor vif and a station with no link all answer so. A link whose station entry is gone by the second read (the link went down between the reads) keeps the BSS with station null and a warning. No wpa_supplicant is needed: sta.status is the op that reads one.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.3 |
+| Conformance case | `station_link` |
+| Python | `Interface(ifname).station.link(*, timeout_ms=None)` |
+| Python, client | `client().station.link(ifname, *, timeout_ms=None)` |
+| Tool | `rtl8814au_station_link`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_MAC"], "cmd": "NL80211_CMD_GET_STATION"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+
+Result `link`: [StationLink](#stationlink)
+
+Example: a station associated with an AP
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, scan_dump, station_get (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `station.link`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au station.link --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "beacon_interval_tu": 100,
+  "bssid": "02:00:00:00:02:01",
+  "connected": true,
+  "freq_mhz": 2437,
+  "ifname": "wlan0",
+  "ssid": "rtl8814au-test",
+  "station": {
+    "bss_param": {
+      "beacon_interval_tu": 100,
+      "cts_protection": false,
+      "dtim_period": 3,
+      "short_preamble": false,
+      "short_slot_time": true
+    },
+    "chain_signal_dbm": [
+      -40,
+      -43
+    ],
+    "connected_s": 3600,
+    "flags": {
+      "associated": true,
+      "authenticated": true,
+      "authorized": true,
+      "mfp": false,
+      "short_preamble": null,
+      "spp_amsdu": null,
+      "tdls_peer": null,
+      "wme": true
+    },
+    "inactive_ms": 120,
+    "mac": "02:00:00:00:02:01",
+    "rx_bitrate": {
+      "kbps": 390000,
+      "mcs": null,
+      "short_gi": false,
+      "vht_mcs": 9,
+      "vht_nss": 1,
+      "width_mhz": 80
+    },
+    "rx_bytes": 123456,
+    "rx_packets": 1000,
+    "signal_avg_dbm": null,
+    "signal_dbm": -41,
+    "tx_bitrate": {
+      "kbps": 866700,
+      "mcs": null,
+      "short_gi": true,
+      "vht_mcs": 9,
+      "vht_nss": 2,
+      "width_mhz": 80
+    },
+    "tx_bytes": 654321,
+    "tx_failed": 3,
+    "tx_packets": 900,
+    "tx_retries": 12
+  },
+  "status": "associated"
+}
+```
+
+Example: a monitor interface, linked to nothing
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, scan_dump (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `station.link`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au station.link --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "beacon_interval_tu": null,
+  "bssid": null,
+  "connected": false,
+  "freq_mhz": null,
+  "ifname": "wlan0",
+  "ssid": null,
+  "station": null,
+  "status": null
 }
 ```
 
@@ -5674,6 +5976,51 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### CounterDelta
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "delta": {
+      "description": "end - start; null when the window is not valid, never negative",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "end": {
+      "description": "null when the end read lacks the counter",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "start": {
+      "type": "integer"
+    },
+    "unit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "name",
+    "unit",
+    "start",
+    "end",
+    "delta"
+  ],
+  "type": "object"
+}
+```
+
 ### Counters
 
 ```json
@@ -5738,6 +6085,61 @@ Refused, nothing sent; the error envelope (abridged):
     "read_from",
     "labeled",
     "counters",
+    "epoch"
+  ],
+  "type": "object"
+}
+```
+
+### CountersWatch
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "counters": {
+      "items": {
+        "$ref": "#/components/schemas/CounterDelta"
+      },
+      "type": "array"
+    },
+    "elapsed_ms": {
+      "description": "the time between the two reads, on the monotonic clock",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "epoch": {
+      "$ref": "#/components/schemas/Epoch"
+    },
+    "head_loss": {
+      "$ref": "#/components/schemas/HeadLoss"
+    },
+    "invalid_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "read_from": {
+      "description": "the interface whose counters were read: the one named, or for a monitor vif (no ethtool statistics of its own) the adapter interface on its wiphy",
+      "type": "string"
+    },
+    "receive_filter": {
+      "$ref": "#/components/schemas/ReceiveFilter"
+    },
+    "valid": {
+      "description": "false when the two reads do not count in one record: the epoch changed (the module reloaded, the interface was recreated, the machine rebooted) or a counter went backward; every delta and estimate is then null",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "read_from",
+    "elapsed_ms",
+    "valid",
+    "invalid_reason",
+    "counters",
+    "head_loss",
+    "receive_filter",
     "epoch"
   ],
   "type": "object"
@@ -6143,17 +6545,18 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "array"
     },
     "cmd": {
-      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link).",
+      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link; NL80211_CMD_GET_INTERFACE for channel, the dump the poll read).",
       "type": "string"
     },
     "data": {
       "$ref": "#/components/schemas/EventData"
     },
     "emitted_by": {
-      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender)",
+      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender), sdk_poll for channel: no message was sent, the SDK observed the change by polling",
       "enum": [
         "driver",
-        "kernel"
+        "kernel",
+        "sdk_poll"
       ]
     },
     "ifindex": {
@@ -6182,10 +6585,10 @@ Refused, nothing sent; the error envelope (abridged):
           "type": "null"
         }
       ],
-      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change); null for every other kind."
+      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change), the BSS the station was linked to (roam), the channel the poll had seen last (channel); null for every other kind."
     },
     "t_ms": {
-      "description": "Milliseconds from the opening of the subscription to reading this message.",
+      "description": "Milliseconds from the opening of the subscription to reading this message (for channel: to the poll that observed it).",
       "minimum": 0,
       "type": "integer"
     },
@@ -6243,14 +6646,14 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "boolean"
     },
     "center_freq1": {
-      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6264,7 +6667,7 @@ Refused, nothing sent; the error envelope (abridged):
       ]
     },
     "freq": {
-      "description": "MHz of the channel switched to (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel switched to (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6408,7 +6811,7 @@ Refused, nothing sent; the error envelope (abridged):
           "type": "null"
         }
       ],
-      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"
@@ -6419,7 +6822,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 ```json
 {
-  "description": "The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link). Event.cmd names the command behind the kind",
+  "description": "The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link), and the channel changes the SDK observed by polling the interfaces' channels (channel). Event.cmd names the command behind the kind",
   "enum": [
     "connect",
     "roam",
@@ -6433,9 +6836,10 @@ Refused, nothing sent; the error envelope (abridged):
     "iface_del",
     "iface_type",
     "link",
-    "reg_change"
+    "reg_change",
+    "channel"
   ],
-  "x-policy": "the SDK's names for the events nl80211 reports in its mlme, config and regulatory multicast groups and rtnetlink in its link group (Event.cmd names the command behind each)"
+  "x-policy": "the SDK's names for the events nl80211 reports in its mlme, config and regulatory multicast groups and rtnetlink in its link group, and for the channel changes the SDK's own poll observes (Event.cmd names the command behind each)"
 }
 ```
 
@@ -6453,22 +6857,29 @@ Refused, nothing sent; the error envelope (abridged):
         "null"
       ]
     },
+    "bssid": {
+      "description": "the BSS the station was linked to before the roam: the one it was linked to when the watch opened, or the one a successful connect or the roam before named since; null when it was linked to none (a disconnect or a failed connect since) (roam)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "center_freq1": {
-      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "freq": {
-      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6504,7 +6915,7 @@ Refused, nothing sent; the error envelope (abridged):
           "type": "null"
         }
       ],
-      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"
@@ -6517,6 +6928,11 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "additionalProperties": false,
   "properties": {
+    "channel_polls": {
+      "description": "How many interface dumps the channel poll read (one each channel_poll_ms and one when the window ends; none when channel was not asked for).",
+      "minimum": 0,
+      "type": "integer"
+    },
     "elapsed_ms": {
       "description": "Milliseconds from the opening of the subscription to the end of the watch.",
       "minimum": 0,
@@ -6537,7 +6953,7 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "array"
     },
     "groups": {
-      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by)",
+      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by); a watch of channel joins the config group too",
       "items": {
         "type": "string"
       },
@@ -6572,7 +6988,8 @@ Refused, nothing sent; the error envelope (abridged):
     "lost",
     "overruns",
     "groups",
-    "rtnetlink"
+    "rtnetlink",
+    "channel_polls"
   ],
   "type": "object"
 }
@@ -6814,6 +7231,85 @@ Refused, nothing sent; the error envelope (abridged):
   "description": "MHz",
   "type": "integer",
   "x-live": "the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending)"
+}
+```
+
+### HeadLoss
+
+```json
+{
+  "additionalProperties": false,
+  "description": "the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status, from the deltas of rx_mon_ampdu_head, _hit, _orphan and _orphan_burst",
+  "properties": {
+    "absent": {
+      "description": "the four counters this module does not have (its live string set); the estimate is null while any is absent",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "b": {
+      "description": "orphan_burst / n, a lower bound on the share",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "b_high": {
+      "description": "its high end; with no burst seen (b = 0) the most the share can be, z^2 / (n + z^2)",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "b_low": {
+      "description": "the Wilson 95 % interval of b (z = 1.96), low end",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "m": {
+      "description": "orphan / (head + hit + orphan): the MPDUs without a PHY status of their own and without a match, among the aggregated MPDUs counted; a point estimate",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "mpdus_per_burst": {
+      "description": "(head + hit + orphan) / n",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "n": {
+      "description": "the A-MPDUs counted: head + orphan_burst",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "reason": {
+      "description": "why b is null; null when it is not",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "absent",
+    "n",
+    "b",
+    "b_low",
+    "b_high",
+    "m",
+    "mpdus_per_burst",
+    "reason"
+  ],
+  "type": "object"
 }
 ```
 
@@ -7723,6 +8219,51 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "ifname",
     "enabled"
+  ],
+  "type": "object"
+}
+```
+
+### ReceiveFilter
+
+```json
+{
+  "additionalProperties": false,
+  "description": "whether the interface read takes frames with an FCS error (the gauges mon_fcsfail_if and mon_fcsfail_vif, read with each read of the counters), which changes what head and orphan count",
+  "properties": {
+    "changed": {
+      "description": "a gauge differed between the two reads: the estimate is then null",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "mon_fcsfail_if": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mon_fcsfail_vif": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "state": {
+      "description": "fcsfail when mon_fcsfail_if is 1 at the end read, default when it is 0, null when the module reports no such gauge",
+      "enum": [
+        "default",
+        "fcsfail",
+        null
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "changed",
+    "mon_fcsfail_if",
+    "mon_fcsfail_vif"
   ],
   "type": "object"
 }
@@ -8912,6 +9453,88 @@ Refused, nothing sent; the error envelope (abridged):
     "rx_bitrate",
     "bss_param",
     "flags"
+  ],
+  "type": "object"
+}
+```
+
+### StationLink
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "beacon_interval_tu": {
+      "description": "the linked BSS's beacon interval in TU; null when not connected or not reported",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "bssid": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/Bssid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the linked BSS; null when not connected"
+    },
+    "connected": {
+      "description": "a GET_SCAN entry of this interface carries a status: the interface is authenticated with, associated with or joined to that BSS",
+      "type": "boolean"
+    },
+    "freq_mhz": {
+      "description": "the linked BSS's frequency; null when not connected",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "ssid": {
+      "description": "the linked entry's SSID element as UTF-8 text, empty for a hidden SSID; null when not connected, when the entry has no SSID element or when it is not UTF-8",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "station": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/Station"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the AP's station entry (GET_STATION of the BSSID); null when not connected or when the entry is gone by the second read"
+    },
+    "status": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/BssStatusResult"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the linked entry's status; null when not connected"
+    }
+  },
+  "required": [
+    "ifname",
+    "connected",
+    "status",
+    "bssid",
+    "ssid",
+    "freq_mhz",
+    "beacon_interval_tu",
+    "station"
   ],
   "type": "object"
 }

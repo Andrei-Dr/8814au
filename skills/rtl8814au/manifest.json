@@ -1,666 +1,694 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-14T03:17:45Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a70e96c950ff7156"
     },
     "references/capture-engine.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8de0e759436165ad"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "35a078ed50b42da9"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "0f6119f0b4c480f3"
     },
     "references/cli.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "31ad409e737d6947"
     },
     "references/discovery.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "51a4a4065aafae45"
     },
     "references/envelope.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "43d7ba702116cd8a"
     },
     "references/examples-first-calls.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8149b08583a3e0bf"
     },
     "references/examples-monitor.md": {
-      "updated_at": "2026-12-11T05:17:19Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "2722bb0531140eaf"
     },
     "references/examples-radio.md": {
-      "updated_at": "2026-12-12T02:42:17Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b186ac4e6064d4ef"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-14T03:17:05Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-25T08:37:18Z",
-      "version": "6098c14279ed354b"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "3cb4ffbd24e16026"
     },
     "references/install.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "890718595acd2f5d"
     },
     "references/limits.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "7c03891b2e4bbef6"
     },
     "references/llm-harness.md": {
-      "updated_at": "2026-12-11T05:50:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
-      "version": "fc9662c4951f20d5"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "ecb0690f01ece459"
     },
     "references/monitor-flags.md": {
-      "updated_at": "2026-12-13T20:12:05Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c276b442d284fe09"
     },
     "references/object-api.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "9c3ae5251e93522b"
     },
     "references/op-adapter.capabilities.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "5d60b8b66058a833"
     },
     "references/op-adapter.list.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b41302ea34aee1da"
     },
     "references/op-adapter.set_wiphy_params.md": {
-      "updated_at": "2026-12-24T18:09:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8dff573e12ef86c5"
     },
     "references/op-adapter.wiphy_params.md": {
-      "updated_at": "2026-12-24T18:09:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d67e507406e548dc"
     },
     "references/op-ap.md": {
-      "updated_at": "2026-12-12T01:34:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "bb867d5d8e00a2aa"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e1976437d2b6ef2c"
     },
     "references/op-counters.telemetry.md": {
-      "updated_at": "2026-12-20T04:07:08Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "0cb0b20dafa72b25"
     },
+    "references/op-counters.watch.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "87af9c9835170a13"
+    },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-25T08:37:18Z",
-      "version": "832e827a7ce62eab"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "0fd758c0f1e87687"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "ef625719b297d069"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "d121d72b5622c712"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "59ae626dc2ef3630"
     },
     "references/op-iface.add_monitor.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1bf33193deada4bd"
     },
     "references/op-iface.del.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "61e71f11c4924a8d"
     },
     "references/op-iface.info.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d24b808c5265ac51"
     },
     "references/op-iface.list.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "abfef3bbf882afc8"
     },
     "references/op-iface.send_frame.md": {
-      "updated_at": "2026-12-25T07:04:52Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "008c667d51572d4c"
     },
     "references/op-iface.set_bitrates.md": {
-      "updated_at": "2026-12-24T18:09:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a828b9f0aa342761"
     },
     "references/op-iface.set_channel.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "f54de79c7d045e21"
     },
     "references/op-iface.set_mac.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b8a327a8cbd4d06a"
     },
     "references/op-iface.set_monitor_flags.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "2670b318d3d2e4dd"
     },
     "references/op-iface.set_power_save.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "37d4a436738da8a3"
     },
     "references/op-iface.set_txpower.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "770b7804ddc16f8d"
     },
     "references/op-iface.set_type.md": {
-      "updated_at": "2026-12-14T03:08:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e57f55a7acf4f0d1"
     },
     "references/op-link.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-25T16:45:42Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b75901aa9be3cd64"
     },
     "references/op-monitor.capture.md": {
-      "updated_at": "2026-12-11T23:27:59Z",
-      "version": "b3d43aac16be50ff"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "6b938eb55be86ca6"
     },
     "references/op-monitor.exchange.md": {
-      "updated_at": "2026-12-24T18:07:49Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "4cd0ce150f911114"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-24T18:07:49Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "0fdd2e21846df98c"
     },
     "references/op-monitor.profile.md": {
-      "updated_at": "2026-12-24T11:57:45Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a6909089b5cf01da"
     },
     "references/op-monitor.sample.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.list-examples.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
-      "version": "f15d51d49bbb09a4"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "42f300d6d7ad641c"
     },
     "references/op-ops.list.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "f865062ad4eacb30"
     },
     "references/op-params.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c558b7fda6808c87"
     },
     "references/op-reg.get-examples.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e47853eaeb954de4"
     },
     "references/op-reg.get.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "6209907927f8d014"
     },
     "references/op-reg.set-examples.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "95545c97190710c7"
     },
     "references/op-reg.set.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3d494a7b13ecb736"
     },
     "references/op-scan.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3da834df94ec7fc0"
     },
     "references/op-sta.connect.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a883a3e9d5684725"
     },
     "references/op-sta.disconnect.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "ba2a93c406afa4ef"
     },
     "references/op-sta.status.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "106ea63165e07a51"
     },
+    "references/op-station.link.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "561f9504525823ef"
+    },
     "references/op-station.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "bf3250c735849a96"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-25T08:37:18Z",
-      "version": "a71eee3818f470e0"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "2c4f1bb2ac48d265"
     },
     "references/ownership.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "e5b8f4e875ca09a2"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "b2c0a7849e313e98"
     },
     "references/privileges.md": {
-      "updated_at": "2026-12-14T03:17:03Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3e5aa565cfef269f"
     },
     "references/safety.md": {
-      "updated_at": "2026-12-12T05:06:13Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1c41bc2794efc0a9"
     },
     "references/schema-AdapterIdentity.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "89af024f2792d997"
     },
     "references/schema-AdapterList.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "683540c6a73ef6cf"
     },
     "references/schema-AdapterRef.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "69ba05b52d7f91ac"
     },
     "references/schema-Alpha2.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a5e6dd35ee698124"
     },
     "references/schema-Answer.md": {
-      "updated_at": "2026-12-12T00:52:30Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8ddc815e60b83e22"
     },
     "references/schema-ApClient.md": {
-      "updated_at": "2026-12-24T17:56:03Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1f45628671f9bb56"
     },
     "references/schema-ApStatus.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8801e7e76e59f3b7"
     },
     "references/schema-ApiVersions.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "91589028e518497f"
     },
     "references/schema-BitrateBand.md": {
-      "updated_at": "2026-12-24T18:09:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "fb43b10d8b95f8fc"
     },
     "references/schema-BitrateBandResult.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "0b701451e14a45a4"
     },
     "references/schema-BitrateBands.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "215ec9cdbb3ea0e6"
     },
     "references/schema-Bitrates.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "640b61bd27c59887"
     },
     "references/schema-Bss.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b9bfa64d44b2f88a"
     },
     "references/schema-BssStatus.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d0fa9b56f415fd8b"
     },
     "references/schema-BssStatusResult.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8228d30e14fd9203"
     },
     "references/schema-Bssid.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "475d4b05822083a1"
     },
     "references/schema-Capabilities.md": {
-      "updated_at": "2026-12-24T18:08:47Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "2f63635386c79dce"
     },
     "references/schema-CaptureEngine.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "0b05ea8d57bf3fea"
     },
     "references/schema-CaptureFile.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "4a4d8b41dfccd1e2"
     },
     "references/schema-CaptureReport.md": {
-      "updated_at": "2026-12-24T13:15:33Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "6f9d4141a000d1d6"
     },
     "references/schema-ChanWidth.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "83b30d28682449df"
     },
     "references/schema-ChanWidthResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "7f84b5172ca7454c"
     },
     "references/schema-Channel.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a226848e372d8dd1"
     },
+    "references/schema-CounterDelta.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "bbfb38d6474d89d5"
+    },
     "references/schema-Counters.md": {
-      "updated_at": "2026-12-20T01:59:00Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e6a68b59d1bf3cdf"
     },
+    "references/schema-CountersWatch.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "5113f0faac6e38e4"
+    },
     "references/schema-CrcShare.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b55da2703bde0d1e"
     },
     "references/schema-CtrlDir.md": {
-      "updated_at": "2026-12-12T01:28:05Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "cec54a4547d02285"
     },
     "references/schema-DfsRegion.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "906afb5b7a67a588"
     },
     "references/schema-DfsRegionResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "9af49286fab2b9ff"
     },
     "references/schema-DfsState.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c190ef02c5b5d81e"
     },
     "references/schema-DfsStateResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d783ff8c3bd67bfa"
     },
     "references/schema-Doctor.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "cb527d5a0a97e93e"
     },
     "references/schema-Element.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "ef6b7cb299875799"
     },
     "references/schema-Envelope.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "13c85bad80cb300f"
     },
     "references/schema-Epoch.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "288addcae7f65b7d"
     },
     "references/schema-ErrorEnvelope.md": {
-      "updated_at": "2026-12-12T01:54:06Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "53c66642350d7228"
     },
     "references/schema-Event.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "07fb6d140960a3cc"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "a82e69311284134b"
     },
     "references/schema-EventData.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "cab75bb06d9e771e"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "66e25f6fc469ff5e"
     },
     "references/schema-EventKind.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "598bc2d78e12f4e9"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "c8daa4508131a83b"
     },
     "references/schema-EventOld.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "c3ade84f32c0d3b7"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "a9ee072f127d6aaa"
     },
     "references/schema-EventWatch.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "d727c510944b1319"
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "768520dca61db7a6"
     },
     "references/schema-Exchange.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3548bd7ca55c0e98"
     },
     "references/schema-FcsfailActive.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "223282f3fbe1ae25"
     },
     "references/schema-FlagVerdict.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "402592d97a8a5f6c"
     },
     "references/schema-Frame.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "2ed8c70edbe789d6"
     },
     "references/schema-FrameSent.md": {
-      "updated_at": "2026-12-25T07:04:52Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "cc4e7a097b373d2d"
     },
     "references/schema-Freq.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "2129efb3383d6f7a"
     },
+    "references/schema-HeadLoss.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "076a57a16303790b"
+    },
     "references/schema-Identity.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c04f27e99d56c816"
     },
     "references/schema-IfaceDeleted.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "466aba8e1d8d36da"
     },
     "references/schema-IfaceInfo.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8e22de6ad130c339"
     },
     "references/schema-IfaceList.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b846404196f139d4"
     },
     "references/schema-IfaceMac.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "f6898932294933e4"
     },
     "references/schema-IfaceType.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "4ec1fedd81cf7fd7"
     },
     "references/schema-Ifname.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "dd0379ecbd8db7a6"
     },
     "references/schema-Iftype.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e98ac66b9937c82d"
     },
     "references/schema-IftypeResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "af5f3a6af8bcf0c2"
     },
     "references/schema-Injection.md": {
-      "updated_at": "2026-12-24T18:07:49Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "96de460232cefa54"
     },
     "references/schema-KeyType.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "745e8095eb4c6e5c"
     },
     "references/schema-KeyTypeResult.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "5d03658c7ca12f9e"
     },
     "references/schema-LinkState.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c1b01cbf55ec95a9"
     },
     "references/schema-MacAddress.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "927db5a7a84713c1"
     },
     "references/schema-Match.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "a044b1443447c3ec"
     },
     "references/schema-Mbm.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "739af27dded7ed1c"
     },
     "references/schema-MonitorFlag.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "03992c7563ebdbb9"
     },
     "references/schema-MonitorFlagResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "27074687db0f2b00"
     },
     "references/schema-MonitorFlagsState.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "dea067cc60a82479"
     },
     "references/schema-MonitorProfile.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1b86ad13b93bb304"
     },
     "references/schema-OkEnvelope.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "93217ab83a82523e"
     },
     "references/schema-OpsList.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "8f80db11eb51a923"
     },
     "references/schema-ParamName.md": {
-      "updated_at": "2026-12-12T08:54:48Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "57e90cfa6f06a7c9"
     },
     "references/schema-ParamSet.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1fe84935ca279999"
     },
     "references/schema-Params.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "97134b665e116994"
     },
     "references/schema-Passphrase.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "248d39a986897050"
     },
     "references/schema-PowerSave.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d366021e05128ef3"
     },
+    "references/schema-ReceiveFilter.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "f985d9eeff595a19"
+    },
     "references/schema-RegAdapter.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "1e86f954a7f97d7b"
     },
     "references/schema-RegChannel.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "594925319796f47f"
     },
     "references/schema-RegDomain.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "81a0003d2dacc9c5"
     },
     "references/schema-RegInitiator.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "f7ef423cd5f058ec"
     },
     "references/schema-RegInitiatorResult.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "de059065c87ddd50"
     },
     "references/schema-RegPlan.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "d3bd942560ca36d5"
     },
     "references/schema-RegRule.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "fc6f6a0f8101c394"
     },
     "references/schema-RegType.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3e2a38b67f2afcf2"
     },
     "references/schema-RegTypeResult.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "b162f70029024e4f"
     },
     "references/schema-Regulatory.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "7fbf739404e19cf7"
     },
     "references/schema-RegulatorySet.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "6a59111c55a611a5"
     },
     "references/schema-Rtap.md": {
-      "updated_at": "2026-12-24T19:38:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "e47a184f31d42dc1"
     },
     "references/schema-Safety.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "daa92372d65c9117"
     },
     "references/schema-Sample.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "432b5f19c6b79b3c"
     },
     "references/schema-ScanResults.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "385c223d51a14eff"
     },
     "references/schema-ScanRun.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "ba341354c4cf058e"
     },
     "references/schema-SelfRx.md": {
-      "updated_at": "2026-12-12T05:06:13Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "5636f9dbd263e77e"
     },
     "references/schema-StaSecurity.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "82e7a3461765cb7a"
     },
     "references/schema-StaStatus.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "aaf3e1b0e41e52f7"
     },
     "references/schema-Station.md": {
-      "updated_at": "2026-12-25T06:45:01Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "03d2aee96a6841bb"
     },
+    "references/schema-StationLink.md": {
+      "updated_at": "2026-12-25T20:53:38Z",
+      "version": "5eced5f46fa06d2f"
+    },
     "references/schema-Stations.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-22T03:45:21Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "3fb04f6487d9c3c5"
     },
     "references/schema-TxPower.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "02010fe80d6e2b79"
     },
     "references/schema-TxPowerMode.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "4cfd7f861dbbf09f"
     },
     "references/schema-TxPowerModeResult.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "c83243911232c7b6"
     },
     "references/schema-WiphyParams.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "34fd686a6c162d83"
     },
     "references/schema-WiphyThreshold.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
+      "updated_at": "2026-12-25T20:53:38Z",
       "version": "531dbde28e6d350b"
     }
   },
   "skill": "rtl8814au",
-  "version": "b61971e1157418ae"
+  "version": "d161af161c788c26"
 }

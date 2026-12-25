@@ -20,8 +20,8 @@ REFS = 'skills/rtl8814au/references/'
 BIG = {'channels': [{'freq': 2412 + 5 * i, 'flags': {'disabled': False, 'no_ir': i % 2 == 0}} for i in range(40)]}
 
 
-def files(cat=CATALOG, cap=docs.CAP, hand=()):
-    return dict(docs.skill_outputs(copy.deepcopy(cat), (), cap=cap, hand=hand))
+def files(cat=CATALOG, cap=docs.CAP, hand=(), kept=None):
+    return dict(docs.skill_outputs(copy.deepcopy(cat), (), cap=cap, hand=hand, kept=kept or {}))
 
 
 def head(text):
@@ -81,6 +81,29 @@ class Layout(unittest.TestCase):
             self.assertEqual(head(text)[2], 'Summary of %s.' % op)
             self.assertEqual(text.count('Summary of %s.' % op), 1)
             self.assertNotIn('\n## %s\n' % op, text)
+
+    def test_a_released_namespace_file_keeps_the_ops_it_held_when_the_namespace_outgrows_it(self):
+        """A served reference name never goes away in an additive bump: the namespace file keeps the ops it was
+        released with and each other op of the namespace gets its own file."""
+        whole = files()[REFS + 'op-iface.md'].count('\n')
+        f = files(cap=whole - 1, kept={'iface': ['iface.info', 'iface.set_channel']})
+        text = f[REFS + 'op-iface.md']
+        self.assertEqual(head(text)[0], '# iface ops')
+        for op in ('iface.info', 'iface.set_channel'):
+            self.assertIn('\n## %s\n' % op, text)
+            self.assertNotIn(REFS + 'op-%s.md' % op, f)
+        for op in ('iface.set_type', 'iface.del'):
+            self.assertNotIn('\n## %s\n' % op, text)
+            self.assertEqual(head(f[REFS + 'op-%s.md' % op])[0], '# %s' % op)
+        self.assertEqual(files(kept={'iface': ['iface.info']})[REFS + 'op-iface.md'], files()[REFS + 'op-iface.md'])
+
+    def test_a_kept_namespace_file_that_names_an_unknown_op_or_does_not_fit_is_refused(self):
+        whole = files()[REFS + 'op-iface.md'].count('\n')
+        for kept in ({'iface': ['iface.nope']}, {'nope': ['nope.list']}):
+            with self.assertRaises(docs.DocsError):
+                files(cap=whole - 1, kept=kept)
+        with self.assertRaises(docs.DocsError):
+            files(cap=whole - 1, kept={'iface': ['iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del']})
 
     def test_an_op_over_the_cap_moves_its_examples_out(self):
         f = files(cap=40)
@@ -210,6 +233,26 @@ class WriteCheck(Root):
         self.assertFalse(os.path.exists(self.path('op-iface.info.md')))
         self.assertEqual(self.run_main('--check'), 0)
 
+    def released(self, names):
+        os.makedirs(os.path.join(self.root, 'tools', 'api-manifest'), exist_ok=True)
+        with open(os.path.join(self.root, 'tools', 'api-manifest', 'released-refs.json'), 'w') as f:
+            json.dump({'about': 'test', 'release': 'v0.1.0', 'names': {'rtl8814au': names}}, f)
+
+    def test_a_reference_a_release_served_that_is_made_no_more_fails_both_modes(self):
+        """A client reads a reference by its name: a name the last release served must still be made, so a split or
+        a rename cannot pass by running --write."""
+        self.released(['references/op-iface.md', 'references/op-iface.info.md'])
+        self.assertEqual(self.run_main('--write'), 1)
+        self.assertIn('docs: skills/rtl8814au/references/op-iface.info.md: served by release v0.1.0', self.out)
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('docs: skills/rtl8814au/references/op-iface.info.md: served by release v0.1.0', self.out)
+        self.assertNotIn('op-iface.md: served', self.out)
+
+    def test_a_release_whose_names_are_all_made_passes(self):
+        self.released(['references/op-iface.md', 'references/index.md'])
+        self.assertEqual(self.run_main('--write'), 0)
+        self.assertEqual(self.run_main('--check'), 0, self.out)
+
     def test_a_hand_written_reference_joins_the_index(self):
         self.run_main('--write')
         with open(self.path('envelope.md'), 'w') as f:
@@ -236,6 +279,20 @@ class WriteCheck(Root):
             f.write('# Bad\n\nx\n\nParent skill: rtl8814au\n')
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('references/Bad name.md: not a flat references/<name>.md', self.out)
+
+
+class ReleasedNames(unittest.TestCase):
+    """The tree's baseline of released reference names (tools/api-manifest/released-refs.json)."""
+
+    def test_the_tree_holds_the_baseline_of_both_entries(self):
+        root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+        with open(os.path.join(root, 'tools', 'api-manifest', 'released-refs.json'), encoding='utf-8') as f:
+            base = json.load(f)
+        self.assertRegex(base['release'], r'^v[0-9]+\.[0-9]+\.[0-9]+$')
+        self.assertEqual(sorted(base['names']), ['rtl8814au', 'rtl8814au-mcp'])
+        for names in base['names'].values():
+            self.assertIn('references/op-station.md', names)   # the namespace file kept-refs.json keeps
+            self.assertTrue(all(re.match(r'^references/[^/]+\.md$', n) for n in names), names)
 
 
 if __name__ == '__main__':

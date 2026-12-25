@@ -33,7 +33,9 @@
 #       catalog makes now, no other op-*.md or schema-*.md exists, every
 #       reference is a flat references/<name>.md, skills/rtl8814au/manifest.json
 #       lists every file of the skill with its content hash and nothing else
-#       lies there, and every op call written in AGENTS.md, README.md,
+#       lies there, every reference name either entry served at the last
+#       release (tools/api-manifest/released-refs.json) is still served, and
+#       every op call written in AGENTS.md, README.md,
 #       python/README.md and the skill's hand-written files names an op of the
 #       catalog with parameters its schemas accept
 #   C11 the object API (python/src/rtl8814au/_objects.py) is what
@@ -48,8 +50,9 @@
 #       rig data: every netlink message in them is decoded attribute by
 #       attribute; MACs are 02:00:00:xx:xx:xx, SSIDs allowlisted, binary or
 #       untyped attributes only on the reviewed opaque list, strings and the
-#       rest of the text free of addresses, host names and home paths
-#       (tools/api-manifest/leakscan.py, its policy leakscan.json)
+#       rest of the text free of addresses, host names and home paths; the
+#       hand-written docs (docs/, skills/, the READMEs) get the same text scan
+#       line by line (tools/api-manifest/leakscan.py, its policy leakscan.json)
 #   C12 every reference file of the skill (skills/rtl8814au/references/**/*.md)
 #       holds at most 200 lines (tools/api-manifest/skill.py, read from disk)
 #   C13 every op of the catalog heads exactly one op reference of the skill

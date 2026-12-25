@@ -11,6 +11,11 @@ Parent skill: rtl8814au
 {
   "additionalProperties": false,
   "properties": {
+    "channel_polls": {
+      "description": "How many interface dumps the channel poll read (one each channel_poll_ms and one when the window ends; none when channel was not asked for).",
+      "minimum": 0,
+      "type": "integer"
+    },
     "elapsed_ms": {
       "description": "Milliseconds from the opening of the subscription to the end of the watch.",
       "minimum": 0,
@@ -31,7 +36,7 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "groups": {
-      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by)",
+      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by); a watch of channel joins the config group too",
       "items": {
         "type": "string"
       },
@@ -66,7 +71,8 @@ Parent skill: rtl8814au
     "lost",
     "overruns",
     "groups",
-    "rtnetlink"
+    "rtnetlink",
+    "channel_polls"
   ],
   "type": "object"
 }

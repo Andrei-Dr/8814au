@@ -14,10 +14,13 @@ tools/api-manifest/entries.json (standard library only).
                                  what the catalog makes now, and each op-*.md or schema-*.md
                                  that it does not make (rule C6); the same for plugin/skills, and for a
                                  symbolic link anywhere in plugin/
+  docs.py --released TAG         write tools/api-manifest/released-refs.json: the reference names each entry's
+                                 manifest.json lists at release TAG (git show; run it after each release)
 
 The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
 ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
-op-<op>.md; an op still over the cap moves its examples to op-<op>-examples.md; a file still
+op-<op>.md, except that a released op-<namespace>.md keeps the ops it served (KEPT_REFS names
+them) and only the namespace's other ops get their own; an op still over the cap moves its examples to op-<op>-examples.md; a file still
 over the cap prints its JSON folded (values deeper than some level on one line, the deepest
 level that fits). A file that cannot fit is an error. Each schema is schema-<Name>.md, and the
 op files link there. index.md lists every reference file both entries share (SDK_ONLY aside),
@@ -30,7 +33,8 @@ SHA-256 of its bytes) and updated_at, carried from the committed manifest while 
 so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
 version. skills/rtl8814au-mcp/manifest.json lists the MCP entry's SKILL.md and the shared
 references the same way; the MCP server serves exactly the files it lists. Any other file in
-either entry is an error.
+either entry is an error. A reference name an entry served at the last release (RELEASED_REFS) that it no longer
+serves is an error in both modes, whatever --write did to the files: a client reads a reference by its name.
 
 entries.json is the one source of what both entries say alike: the surfaces table (written into
 both SKILL.md, AGENTS.md and README.md: its lead-in line, a "| Surface |" header row and the
@@ -63,6 +67,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -104,6 +109,12 @@ GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is 
 # A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
 REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 CAP = 200                              # the most lines a reference file holds
+# the ops each released op-<namespace>.md served, kept there when the namespace outgrows its file (a served name
+# never goes away in an additive bump)
+KEPT_REFS = 'tools/api-manifest/kept-refs.json'
+# the reference names each entry served at the last release (from that tag's manifests: docs.py --released TAG);
+# every one must still be made, so no name a client reads goes away unseen
+RELEASED_REFS = 'tools/api-manifest/released-refs.json'
 PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 METHOD_KEYS = frozenset(('name', 'summary', 'x-signature', 'description', 'params', 'result', 'errors', 'examples',
@@ -456,23 +467,42 @@ def ops_link(n):
     return 'schema-%s.md' % n
 
 
-def ops_files(cat, held, cap):
+def ops_files(cat, held, cap, kept=None):
     """{rel: text} of the op-*.md files: one per namespace while it fits, else per op, else per op plus its
-    examples."""
+    examples. KEPT ({namespace: [op, ...]}, KEPT_REFS) names the ops a released op-<namespace>.md served: a
+    namespace that outgrows its file keeps that file with those ops, and only its other ops get their own."""
     binds = _binds(cat)
     comp = cat.get('components', {}).get('schemas', {})
     spaces = {}
     for m in cat['methods']:
         spaces.setdefault(m['name'].split('.')[0], []).append(m)
+    kept = kept or {}
+    for ns, names in sorted(kept.items()):
+        unknown = sorted(set(names) - set(m['name'] for m in spaces.get(ns, [])))
+        if unknown:
+            raise DocsError('%s: op-%s.md keeps %s, which the catalog has not in that namespace'
+                            % (KEPT_REFS, ns, ', '.join(unknown)))
+
+    def ns_file(ns, ms):
+        return reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
+                                                                                                for m in ms)),
+                         sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
     out = {}
     for ns, ms in spaces.items():
         rel = '%s/op-%s.md' % (REFS, ns)
-        text = reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
-                                                                                                   for m in ms)),
-                         sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
+        text = ns_file(ns, ms)
         if lines(text) <= cap:
             out[rel] = text
             continue
+        if ns in kept:
+            # a served name stays: the released namespace file keeps its ops, the ops added since get their own
+            held_here = [m for m in ms if m['name'] in kept[ns]]
+            text = ns_file(ns, held_here)
+            if lines(text) > cap:
+                raise DocsError('%s: %d lines, over the cap of %d, with the ops %s keeps in it'
+                                % (rel, lines(text), cap, KEPT_REFS))
+            out[rel] = text
+            ms = [m for m in ms if m['name'] not in kept[ns]]
         for m in ms:
             rel = '%s/op-%s.md' % (REFS, m['name'])
             text = reference(m['name'], m['summary'], method_md(m, binds[m['name']], comp, held, ops_link, None))
@@ -533,11 +563,57 @@ def index_md(refs, cap):
     return text
 
 
-def skill_outputs(cat, held, cap=CAP, hand=()):
+def kept_refs(root):
+    """{namespace: [op, ...]} of KEPT_REFS under ROOT ({} when the tree has none)."""
+    path = os.path.join(root, KEPT_REFS)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)['kept']
+
+
+def released_problems(root, served):
+    """A problem for each reference name RELEASED_REFS says an entry served at the last release that the entry
+    does not serve now (SERVED: {skill: set of paths inside it}); none when the tree has no RELEASED_REFS. A name
+    only still on disk counts as gone: --write would delete it."""
+    path = os.path.join(root, RELEASED_REFS)
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        base = json.load(f)
+    out = []
+    for skill, names in sorted(base['names'].items()):
+        for name in sorted(set(names) - served.get(skill, set())):
+            out.append('skills/%s/%s: served by release %s and made no more; a client reads it by that name, so it '
+                       'stays (a namespace file over the cap keeps its released ops: %s), or a major bump retires it '
+                       'from %s' % (skill, name, base['release'], KEPT_REFS, RELEASED_REFS))
+    return out
+
+
+def released_json(root, tag):
+    """RELEASED_REFS's text for release TAG: the references/*.md names each entry's manifest.json lists at TAG."""
+    def at(rel):
+        return subprocess.run(['git', '-C', root, 'show', '%s:%s' % (tag, rel)], check=True, capture_output=True,
+                              text=True).stdout
+    commit = subprocess.run(['git', '-C', root, 'rev-parse', '%s^{commit}' % tag], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    names = {}
+    for skill, rel in ((SKILL, MANIFEST), (MCP_SKILL, MCP_MANIFEST)):
+        names[skill] = sorted(p for p in json.loads(at(rel))['files'] if p.startswith('references/'))
+    about = ('The reference names each entry of the skill served at release %s (commit %s): the references/*.md '
+             'files its manifest.json lists there. A client reads a reference by its name, so docs.py fails while one '
+             'of them is made no more. Regenerate after each release: tools/api-manifest/docs.py --released <tag>. '
+             'Only a major bump of the catalog retires a name, by taking it out here.' % (tag, commit))
+    return json.dumps({'about': about, 'release': tag, 'commit': commit,
+                       'catalog': json.loads(at(CATALOG))['info']['version'], 'names': names},
+                      indent=2, sort_keys=True) + '\n'
+
+
+def skill_outputs(cat, held, cap=CAP, hand=(), kept=None):
     """[(rel, text)] of the skill's generated references: op-*.md, schema-*.md, then index.md over those and hand
-    (the hand-written reference files, [(rel, text)])."""
+    (the hand-written reference files, [(rel, text)]). KEPT: the ops each released namespace file keeps."""
     validate(cat)
-    gen = ops_files(cat, held, cap)
+    gen = ops_files(cat, held, cap, kept)
     gen.update(schema_files(cat, cap))
     refs = dict(gen)
     refs.update(hand)
@@ -1426,12 +1502,13 @@ def outputs(root, now=None):
     problems += layout_problems(root)
     hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
     outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + entry_texts + block_outputs(root, cat, held) + \
-        skill_outputs(cat, held, hand=hand)
+        skill_outputs(cat, held, hand=hand, kept=kept_refs(root))
     files, unlisted = skill_files(root, outs)
     now = now or utc_now()
     mcp, misplaced = mcp_outputs(root, files, now, dict(entry_texts).get(MCP_SKILL_MD))
+    served = {SKILL: set(files), MCP_SKILL: set(json.loads(mcp[0][1])['files']) if mcp else set()}
     return outs + [(MANIFEST, manifest_json(files, committed_manifest(root), now))] + mcp, \
-        problems + unlisted + misplaced
+        problems + unlisted + misplaced + released_problems(root, served)
 
 
 def strays(root, outs):
@@ -1491,9 +1568,20 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument('--write', action='store_true')
     g.add_argument('--check', action='store_true')
+    g.add_argument('--released', metavar='TAG')
     ap.add_argument('--root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
+    if a.released:
+        try:
+            text = released_json(root, a.released)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+            print('api-docs: %s: %s' % (a.released, getattr(e, 'stderr', None) or e))
+            return 1
+        with open(os.path.join(root, RELEASED_REFS), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        print('api-docs: %s holds the reference names of %s' % (RELEASED_REFS, a.released))
+        return 0
     try:
         outs, problems = outputs(root)
         gone = strays(root, outs)

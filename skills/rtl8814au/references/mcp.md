@@ -69,8 +69,11 @@ From another machine, run the same command over ssh, for example in a client's M
   "python3", "-m", "rtl8814au", "mcp"]}}}
 ```
 
-With the SDK installed on both machines, the relay does the same from the client's side: `python -m rtl8814au mcp
---remote user@radio-host` forwards every message to one long-lived server on that host over ssh.
+With the SDK installed on both machines, the relay is the other way round: `python -m rtl8814au mcp
+--remote user@radio-host` runs the server on the client's machine and sends only the ops, over one long-lived
+ssh session, to `python -m rtl8814au serve` on the radio host; every answer is the same. A path in an op's
+arguments names a file on the client's machine: `monitor.capture` writes its file there, and `monitor.inject`
+and `monitor.exchange` read their pcap there.
 
 The plugin of this repository (`plugin/`, for agent hosts that load plugins) starts the server through the
 installed console script, so the SDK must be installed where the client runs:

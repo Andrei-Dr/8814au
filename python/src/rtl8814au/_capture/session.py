@@ -16,6 +16,7 @@ once or counted unread, in order; a reader that stops in the middle of a block, 
 where it stopped at its next call.
 """
 import errno
+import struct
 import os
 import threading
 import time
@@ -26,10 +27,11 @@ from operator import length_hint
 
 from . import _impl, _py, bpf
 from .backend import PacketBackend
-from .frame import CaptureFile, CaptureReport, SampleResult, no_signal_count, no_signal_of
+from ._py import RingCorrupt
+from .frame import CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count, no_signal_of
 from .ring import Ring, ViewHeld
 from .. import pcap
-from ..errors import CaptureError
+from ..errors import CaptureError, Rtl8814auError
 
 __all__ = ['sample', 'capture', 'stream', 'Capture']
 
@@ -57,6 +59,14 @@ def _new_file(made, path):
     _impl.land(made, open, path, 'xb', 0, None, None, None, True, _PRIVATE)
 
 
+def check_path(path):
+    """CaptureError invalid_argument unless PATH can name a new capture file: an absolute path with no NUL in it.
+    capture() checks it first; op_monitor's check of monitor.capture's args makes the same check before the op
+    runs (the catalog's pattern lets a NUL through), so the relay takes no step for such a path either."""
+    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
+        raise CaptureError('invalid_argument', 'path must be an absolute path, not %r' % (path,))
+
+
 def _whole(name, value, least):
     if type(value) is not int or value < least:
         raise CaptureError('invalid_argument', '%s must be a whole number of at least %d, not %r'
@@ -76,7 +86,568 @@ def sample(ifname, max_frames=16, timeout_ms=2000, payload=False):
     return _sample(PacketBackend(ifname), max_frames, timeout_ms, bool(payload), time.monotonic_ns)
 
 
+class harvesting(object):
+    """Inside `with harvesting():` a sample is not decoded: _sample() answers a Harvest, the frames as the ring
+    delivered them and the ring's numbers, which finish_sample() turns into the SampleResult on another host.
+    With files (a RemoteFiles), a capture's file is that host's: _capture() runs here in its own order, and
+    every step of its file (is it there, make it, write a block's records, cut it back, close it, take it away)
+    is asked of the other host, which writes and counts the records (CaptureFiles). The radio host's half of
+    the ops the MCP relay finishes on its own host (serve.py)."""
+
+    def __init__(self, files=None):
+        self.files = files
+
+    def __enter__(self):
+        _HARVEST.on = True
+        _HARVEST.files = self.files
+        return self
+
+    def __exit__(self, kind, error, trace):
+        _HARVEST.on = False
+        _HARVEST.files = None
+
+
+_HARVEST = threading.local()
+
+
+def harvest_files():
+    """The files object of the harvest running on this thread (a RemoteFiles), or None."""
+    return getattr(_HARVEST, 'files', None)
+
+
+def harvesting_now():
+    """Whether an op on this thread runs inside a relay harvest (its frames are decoded on the relay's host)."""
+    return getattr(_HARVEST, 'on', False)
+
+
+def raw_rows(frames):
+    """FRAMES undecoded, as they cross to the relay: [ts_ns, len, cap_len, the stored bytes] each. Nothing of a
+    frame but these four values is read."""
+    return [[f.ts_ns, f.len, f.cap_len, bytes(f.data)] for f in frames]
+
+
+class BadRow(ValueError):
+    """A frame row that came from the radio host is not one the ring delivers."""
+
+
+def frames_of(rows):
+    """The frames of ROWS (raw_rows()) rebuilt on this host, to be decoded here. Every row is checked as the
+    ring delivers it: ts_ns, len and cap_len whole numbers, 0 <= ts_ns < 2^64, and cap_len exactly the bytes
+    stored, at most len < 2^32; anything else raises BadRow."""
+    if not isinstance(rows, list):
+        raise BadRow('the frames are not a list')
+    frames = []
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 4:
+            raise BadRow('a frame row is not [ts_ns, len, cap_len, bytes]')
+        ts_ns, wire, cap, data = row
+        if not (all(type(v) is int for v in (ts_ns, wire, cap)) and isinstance(data, (bytes, bytearray))
+                and 0 <= ts_ns < 1 << 64 and cap == len(data) <= wire < 1 << 32):
+            raise BadRow('a frame row of ts_ns %.24r, len %.24r, cap_len %.24r holds %s'
+                         % (ts_ns, wire, cap, '%d bytes' % len(data) if isinstance(data, (bytes, bytearray))
+                            else 'no bytes'))
+        f = PyFrame.__new__(PyFrame)
+        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes(data)
+        frames.append(f)
+    return frames
+
+
+class Harvest(object):
+    """A sample's frames, undecoded, and what the report needs: to_json() is its wire form."""
+    __slots__ = ('frames', 'tally', 'ended', 'ran_ms', 'store', 'engine', 'payload')
+
+    def __init__(self, frames, tally, ended, ran_ms, store, engine, payload):
+        self.frames, self.tally, self.ended, self.ran_ms = frames, tally, ended, ran_ms
+        self.store, self.engine, self.payload = store, engine, payload
+
+    def to_json(self):
+        return {'$harvest': 'sample', 'frames': raw_rows(self.frames),
+                'tally': self.tally.to_json(), 'ended': self.ended, 'ran_ms': self.ran_ms, 'store': self.store,
+                'engine': self.engine, 'payload': self.payload}
+
+
+def finish_sample(doc):
+    """The SampleResult of a Harvest's wire form DOC: its frames decoded here, the report counted here from the
+    radio host's numbers, exactly as _sample() builds it from the ring."""
+    frames = frames_of(doc['frames'])
+    # the engine names the host that ran each part: the harvest the radio host's, the parser this one's
+    engine = dict(doc['engine'], parser=_impl.engine_info()['parser'])
+    return sample_result(frames, Tally.from_json(doc['tally']), doc['ended'], doc['ran_ms'], doc['store'],
+                         engine, doc['payload'])
+
+
+def sample_result(frames, tally, ended, ran_ms, store, engine, payload):
+    """The SampleResult of harvested FRAMES: the decoding half of a sample."""
+    return SampleResult(frames, CaptureReport.of(tally, ended, ran_ms,
+                                                 sum(1 for frame in frames if frame.cap_len < frame.len),
+                                                 sum(1 for frame in frames if frame.rtap is None),
+                                                 None, store, engine, no_signal_count(frames)), payload)
+
+
+class LocalFiles(object):
+    """A capture's file on this host, step by step as _capture() takes it: made with mode "x" and 0600 (landed
+    in made inside the call that makes it), its records written by this host's record writer."""
+
+    def __init__(self):
+        self.made = []
+
+    def exists(self, path):
+        return os.path.lexists(path)
+
+    def engine(self, info):
+        return info
+
+    def create(self, path, header):
+        _new_file(self.made, path)
+        _write_all(self.made[0].fileno(), header)
+
+    def fileno(self):
+        return self.made[0].fileno()
+
+    def writer(self):
+        return _impl.record_writer()
+
+    def truncate(self, size):
+        # the position follows the cut: a write after it lands right after the kept bytes, never past a hole
+        fd = self.made[0].fileno()
+        os.ftruncate(fd, size)
+        os.lseek(fd, size, os.SEEK_SET)
+
+    def close(self):
+        self.made[0].close()
+
+    def remove(self, path):
+        os.unlink(path)
+
+
+# The jobs of a capture the host that writes its file runs: its engine fields name that host's implementation.
+_FILE_JOBS = ('parser', 'writer')
+_BLK_LEN = struct.Struct('=I')                  # blk_len of struct tpacket_block_desc, at byte 20 of a block
+_BLK_LEN_AT = 20
+
+
+class RemoteFiles(object):
+    """A capture's file on the host that asked for the op (the MCP relay): each step of LocalFiles is asked of
+    it with ask(do, params), which returns its answer; an answer {"error": ...} is raised here as the error the
+    step met there, so _capture() answers it exactly as it answers its own. A block's records are written
+    there: the block crosses as the ring delivered it, and the counts come back."""
+
+    def __init__(self, ask):
+        self._ask = ask
+        self._there = {}
+        self.made = []
+
+    def _step(self, do, params):
+        got = self._ask(do, params)
+        error = got.get('error') if isinstance(got, dict) else {'errno': None, 'strerror': 'no answer'}
+        if error is None:
+            return got
+        if 'reason' in error:
+            raise RingCorrupt(error['reason'], error['detail'])
+        raise OSError(error.get('errno'), error.get('strerror'))
+
+    def exists(self, path):
+        got = self._step('exists', {'path': path})
+        self._there = got.get('engine') or {}
+        return got['exists']
+
+    def engine(self, info):
+        return dict(info, **dict((job, self._there[job]) for job in _FILE_JOBS if job in self._there))
+
+    def create(self, path, header):
+        self._step('create', {'path': path, 'header': bytes(header)})
+        self.made.append(path)
+
+    def fileno(self):
+        return None
+
+    def writer(self):
+        return self._write
+
+    def _write(self, fd, lease, base, block_bytes, kind, limit, room):
+        with memoryview(lease) as view:
+            used = _BLK_LEN.unpack_from(view, base + _BLK_LEN_AT)[0]
+            data = bytes(view[base:base + (used if 0 < used <= block_bytes else block_bytes)])
+        got = self._step('write', {'block': data, 'kind': kind, 'limit': limit, 'room': room})
+        return tuple(got['wrote'])
+
+    def pcap_frames(self, path):
+        """The frames to send of the capture file at PATH on the relay's host (op_monitor.pcap_frames there),
+        or its refusal raised here as it was raised there."""
+        got = self._step('pcap', {'path': path})
+        refused = got.get('refused')
+        if refused is not None:
+            raise Rtl8814auError(refused['code'], refused['message'], errno=refused['errno'],
+                                 extack=refused['extack'], hint=refused['hint'], retryable=refused['retryable'],
+                                 transport=refused['transport'])
+        return [bytes(f) for f in got['frames']]
+
+    def truncate(self, size):
+        self._step('truncate', {'size': size})
+
+    def window(self, spec):
+        """Open the relay's window of the exchange in flight: SPEC is what it needs to tell the frames apart."""
+        self._step('window', spec)
+
+    def heard(self, frames):
+        """FRAMES of the exchange's window, as the ring delivered them, told apart on the relay as they come."""
+        self._step('heard', {'frames': raw_rows(frames)})
+
+    def close(self):
+        self._step('close', {})
+
+    def remove(self, path):
+        self._step('remove', {'path': path})
+
+
+def _description(header):
+    """The description text of the interface block of the pcapng HEADER (a section block, then an interface
+    block), '' when it has none. A header of another shape raises (struct.error, UnicodeDecodeError)."""
+    section = _U32.unpack_from(header, 4)[0]
+    total = _U32.unpack_from(header, section + 4)[0]
+    at, end = section + 16, section + total - 4    # the options: past the block head, link type and snap length
+    while at + 4 <= end:
+        code, size = _OPTION.unpack_from(header, at)
+        if code == 0:
+            break
+        if code == _IF_DESCRIPTION:
+            return header[at + 4:at + 4 + size].decode('utf-8')
+        at += 4 + size + (-size % 4)
+    return ''
+
+
+_U32 = struct.Struct('=I')
+_OPTION = struct.Struct('=HH')          # a pcapng option: code, length
+_IF_DESCRIPTION = 3
+
+
+def quoted(value, most=40):
+    """VALUE, something the radio host sent, as a refusal of this host names it: text or a number by its repr
+    cut to about MOST characters (marked when cut), an object or an array by its JSON type alone (never its
+    repr, which may be megabytes long or nested past what repr takes)."""
+    if isinstance(value, (dict, list, tuple)):
+        return 'a JSON %s' % ('object' if isinstance(value, dict) else 'array')
+    text = repr(value[:most] if isinstance(value, str) else value)
+    return text if len(text) <= most + 2 else text[:most] + '... (cut)'
+
+
+def _own(named, own, absolute=True):
+    """Whether the path a step NAMED is exactly the call's OWN one (and that one absolute, when ABSOLUTE)."""
+    return isinstance(own, str) and (os.path.isabs(own) or not absolute) and '\0' not in own and named == own
+
+
+class CaptureFiles(object):
+    """The relay's half of a capture whose op runs on the radio host: answer() takes each step RemoteFiles asks
+    on this host's file, the records written and counted by this host's record writer.
+
+    Every step is bound to the client's own op, never to what the radio host names: PATH is the call's own
+    `path` argument (monitor.capture), PCAP its own `pcap` argument (monitor.inject, monitor.exchange). A probe
+    only of PATH, one create of PATH, its writes, truncation and close only after that create, a remove only of
+    the file this call made before its header was in, one read of PCAP (as given: direct mode reads a relative
+    one where it runs); a PATH that is not absolute is never used. Any other step is refused unexecuted (an error answer, so the radio host's op fails as a file error),
+    `refused` says why, and every later step of the call is refused too: the relay answers the call with an
+    error envelope of its own.
+
+    EXCHANGE is the client's max_answers when the op is monitor.exchange: its window opens once (a `window` step
+    whose max_answers is that one, whose rule is RULE and whose sent frames are DOT11, or the frames this host
+    read from PCAP for the call) and its frames cross in `heard` steps after it, told apart here as they come
+    (self.window, an op_monitor._Window keeping at most EXCHANGE answers). RULE and DOT11 are the client's match
+    rule ({} when it gave none) and the 802.11 bytes of its frames as the binder checked them (ops.bind_call).
+
+    The file's content is held to the client's own monitor.capture arguments too (FORMAT, SNAPLEN, IFNAME,
+    MAX_FRAMES, MAX_BYTES; the catalog's defaults when the client gave none), never to the radio host's word: the
+    header must be the one this host's own pcap_header()/pcapng_header() makes for them (in a pcapng header only
+    the module's rtw_api and srcversion are the radio host's to name), a write's record kind must be the format's,
+    its frame limit and byte room are cut to what MAX_FRAMES and MAX_BYTES leave of what this host wrote, and a
+    truncate may only cut the file back to a size this host counted for the call (self.size and self.frames
+    follow it), and after it only the same cut again and the close are taken: an honest capture writes nothing
+    once it cut its file back. With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either:
+    the file is then bounded by the call's own deadline at the link's rate. Arguments the capture itself would
+    refuse allow no create.
+
+    DRY_RUN is the client's dry_run: a dry run takes only the read of PCAP (an inject or exchange plans its
+    frames from it) and refuses every other step.
+
+    BARRED, when not None, says why the call takes no step at all: its arguments or options are ones the radio
+    host refuses before the op runs, so an honest one asks none."""
+
+    def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
+                 max_frames=None, max_bytes=None, rule=None, dot11=None, dry_run=False, barred=None):
+        self.barred = barred
+        self.dry_run = dry_run      # the client asked a dry run: it makes, writes and opens nothing
+        # the client's checked exchange rule and frames (bytes); with a pcap, its frames are read for the call
+        self.rule, self.dot11 = ({} if rule is None else rule), dot11
+        self.files = LocalFiles()
+        self.writer = None
+        self.path, self.pcap, self.exchange = path, pcap, exchange
+        self.format, self.snaplen, self.ifname = format, snaplen, ifname
+        self.max_frames, self.max_bytes = max_frames, max_bytes
+        self.window = None
+        self.refused = None         # why the first refused step was refused
+        self.created = False        # this call's one create was asked
+        self.begun = False          # its header is in the file
+        self.closed = False
+        self.cut = None             # the size this call's truncate cut its file to, once one was asked
+        self.torn = False           # a write failed: the file may hold records past self.size
+        self.read = False           # this call's one pcap read was asked
+        self.opened = False         # this call's one window was asked
+        self.size = self.frames = 0     # what this host wrote of the file: its bytes and its frames
+        self.marks = []             # (size, frames) after the header and after each counted write
+        self.sent_pcap = None       # the frames of the client's pcap, once this host read them for the call
+
+    def _bounds(self):
+        """(record kind, stored snap length) of the client's arguments, or None when the capture itself refuses
+        them (it then makes no file)."""
+        def whole(value, least):
+            return value is None or (type(value) is int and value >= least)
+        if self.format not in pcap.FORMATS or not whole(self.snaplen, 1) or not whole(self.max_frames, 1):
+            return None
+        if not whole(self.max_bytes, _MIN_FILE_BYTES) or not isinstance(self.ifname, str):
+            return None
+        return (_py.PCAP if self.format == 'pcap' else _py.PCAPNG,
+                pcap.SNAP_ALL if self.snaplen is None else self.snaplen)
+
+    def _header_why(self, header):
+        """Why HEADER is not the one the radio host's capture makes for the client's arguments, or None."""
+        bounds = self._bounds()
+        if bounds is None:
+            return 'the client\'s arguments allow no capture file'
+        if not isinstance(header, bytes):
+            return 'the header is not bytes'
+        if self.max_bytes is not None and len(header) > self.max_bytes:
+            return 'the header of %d bytes is longer than the client\'s max_bytes %d' % (len(header), self.max_bytes)
+        try:
+            if bounds[0] == _py.PCAP:
+                honest = pcap.pcap_header(bounds[1])
+            else:
+                info = pcap.parse_description(_description(header))
+                if not set(info) <= {'rtw_api', 'srcversion'}:
+                    raise ValueError('a description of other keys')
+                honest = pcap.pcapng_header(bounds[1], self.ifname, info)
+        except (ValueError, TypeError, struct.error, UnicodeDecodeError):
+            honest = None
+        if header != honest:
+            return 'the header is not the %s header of the client\'s arguments' % self.format
+        return None
+
+    def _refuse(self, req):
+        """Why the step REQ is outside this call's own file, or None when it is the call's to take."""
+        do = req.get('do') if isinstance(req, dict) else None
+        named = req.get('path') if isinstance(req, dict) else None
+        if self.refused is not None:
+            return self.refused
+        rule = self._rule(do, named, req)
+        if rule is None:
+            return None
+        if do in ('window', 'heard'):
+            return 'the radio host asked the step %s, %s: refused, nothing was done' % (quoted(do), rule)
+        if do in ('write', 'truncate', 'close'):
+            return 'the radio host asked the file step %s %s: refused, nothing was done' % (quoted(do), rule)
+        return ('the radio host asked the file step %s of %s, %s: refused, nothing was done'
+                % (quoted(do), quoted(named), rule))
+
+    def _rule(self, do, named, req):
+        """The rule of the call's own file that the step DO (of the path NAMED) breaks, in words, or None."""
+        if self.barred is not None:
+            return 'in a call the radio host refuses before its op runs (%s)' % self.barred
+        if self.dry_run and do != 'pcap':
+            # a dry run of monitor.capture returns before the op runs (no file step at all); one of monitor.inject
+            # or monitor.exchange plans its frames, reading the client's pcap, and returns before it sends
+            return 'in a dry run: a dry run makes, writes and opens nothing'
+        if do == 'pcap':
+            if not _own(named, self.pcap, absolute=False):      # read where direct mode would
+                return 'which is not this call\'s own pcap'
+            return 'a second time: the call reads its pcap once' if self.read else None
+        if do in ('exists', 'create', 'remove'):
+            if not _own(named, self.path):
+                return 'which is not this call\'s own path'
+            if do == 'create' and self.created:
+                return 'a second time: the call creates its file once'
+            if do == 'exists' and self.created:
+                return 'after the call\'s create'
+            if do == 'remove' and self.begun:
+                return 'after its header was in: the call removes only a file it made whose header is not in'
+            if do == 'remove' and not self.files.made:
+                return 'a file this call did not make'
+            return None
+        if do in ('write', 'truncate', 'close'):
+            if not self.begun:
+                return 'before the call\'s file was made'
+            if self.closed:
+                return 'after the call\'s file was closed'
+            # an honest capture cuts its file back once, right before it closes it (_settle), and writes nothing
+            # after that; its unwind may ask the same cut again (after a close that failed), never another size
+            if self.cut is not None and do == 'write':
+                return 'after the call\'s truncate: a capture writes nothing once it cut its file back'
+            if self.cut is not None and do == 'truncate' and req.get('size') != self.cut:
+                return 'to another size after the call\'s truncate: a capture cuts its file back to one size'
+            if self.torn and do == 'write':
+                return 'after a write that failed: a capture stops at a write that fails'
+            return None
+        if do == 'window':
+            if self.exchange is None:
+                return 'which is not this call\'s own exchange window'
+            if self.window is not None or self.opened:
+                return 'a second time: the call opens its exchange window once'
+            if req.get('max_answers') != self.exchange:
+                return 'with max_answers %s, not the client\'s %s' % (quoted(req.get('max_answers')),
+                                                                       quoted(self.exchange))
+            return None
+        if do == 'heard':
+            return None if self.window is not None else 'which is not this call\'s own exchange window'
+        return 'which is not a step of this call\'s own file'
+
+    def _window_why(self, req):
+        """Why the window step REQ does not tell frames apart by the client's own match rule and sent frames
+        (its `frames`, or the pcap frames this host read for the call), or None."""
+        sent = self.dot11 if self.dot11 is not None else self.sent_pcap
+        if req.get('rule') != self.rule:
+            return 'its match rule is not the client\'s'
+        if sent is None or req.get('dot11') != list(sent):
+            return 'its sent frames are not the client\'s'
+        return None
+
+    def _deny(self, why):
+        self.refused = why
+        return {'error': {'errno': errno.EPERM, 'strerror': why}}
+
+    def screen(self, req):
+        """The refusal answer of the step REQ as it came off the line (nothing of it decoded yet), or None when
+        it is the call's to take: a step outside the call is refused whatever its fields hold, also a field no
+        honest radio host sends and that would not decode."""
+        why = self._refuse(req)
+        return None if why is None else self._deny(why)
+
+    def answer(self, req):
+        why = self._refuse(req)
+        if why is not None:
+            return self._deny(why)
+        do = req.get('do')
+        if do == 'window':
+            why = self._window_why(req)
+            if why is not None:
+                return self._deny('the radio host asked a window that is not the client\'s exchange: %s: refused, '
+                                  'nothing was done' % why)
+        elif do == 'create':
+            why = self._header_why(req.get('header'))
+            if why is not None:
+                return self._deny('the radio host asked to create the call\'s file with a header it does not '
+                                  'make: %s: refused, nothing was done' % why)
+        elif do == 'write':
+            kind = req.get('kind')
+            if type(kind) is not int or kind != self._bounds()[0]:     # a write follows an honest header
+                return self._deny('the radio host asked to write records of kind %s into the call\'s %s file: '
+                                  'refused, nothing was done' % (quoted(kind), self.format))
+        elif do == 'truncate':
+            size = req.get('size')
+            mark = [m for m in self.marks if m[0] == size and type(size) is int]
+            if not mark:
+                return self._deny('the radio host asked to cut the call\'s file to %s bytes, not a size this '
+                                  'relay wrote for the call: refused, nothing was done' % quoted(size))
+        self.created = self.created or do == 'create'
+        self.read = self.read or do == 'pcap'
+        self.opened = self.opened or do == 'window'
+        if do == 'truncate':
+            self.cut = req.get('size')
+        try:
+            if do == 'window':
+                from ..op_monitor import open_window
+                self.window = open_window(req, self.exchange)
+                return {}
+            if do == 'heard':
+                try:
+                    frames = frames_of(req.get('frames'))
+                except BadRow as error:
+                    return self._deny('the radio host sent a heard frame the ring never delivers (%s): refused'
+                                      % error)
+                for frame in frames:
+                    self.window.feed(frame)
+                return {}
+            if do == 'exists':
+                return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
+            if do == 'create':
+                before = len(self.files.made)
+                try:
+                    self.files.create(self.path, bytes(req['header']))
+                except BaseException:
+                    # made by THIS create but its header not in: the file is this call's own (mode "x" made it),
+                    # so it is taken away here, as direct mode's unwind does (the radio host never learns it was
+                    # made), and with it the call's one remove. A create that made nothing (the path was
+                    # taken) takes nothing away: never a file made before it
+                    if len(self.files.made) > before:
+                        _quietly(self.files.made[before].close)
+                        _quietly(self.files.remove, self.path)
+                        del self.files.made[before:]
+                    raise
+                self.begun = True
+                self.size, self.frames = len(req['header']), 0
+                self.marks = [(self.size, 0)]
+            elif do == 'write':
+                if self.writer is None:
+                    self.writer = self.files.writer()
+                block = bytearray(req['block'])
+                limit, room = req['limit'], req['room']
+                # an honest radio host asks exactly these (_fill); a larger ask is cut, never refused
+                if self.max_frames is not None:
+                    limit = min(limit, self.max_frames - self.frames)
+                if self.max_bytes is not None:
+                    room = min(room, self.max_bytes - self.size)
+                # a block goes out in several batches: until it is counted, a failure may leave part of it in
+                self.torn = True
+                wrote = list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'], limit, room))
+                self.size, self.frames = self.size + wrote[1], self.frames + wrote[0]
+                self.marks.append((self.size, self.frames))
+                self.torn = False
+                return {'wrote': wrote}
+            elif do == 'pcap':
+                from ..op_monitor import pcap_frames
+                try:
+                    self.sent_pcap = list(pcap_frames(self.pcap))
+                    return {'frames': self.sent_pcap}
+                except Rtl8814auError as error:
+                    return {'refused': error.to_json()}
+            elif do == 'truncate':
+                # a size this host counted: the radio host's own count, which may be one write behind when an
+                # interrupt reached it before that write's answer
+                self.files.truncate(req['size'])
+                while self.marks[-1][0] != req['size']:
+                    self.marks.pop()
+                self.size, self.frames = self.marks[-1]
+            elif do == 'close':
+                # the file ends at this host's count, as direct mode's unwind leaves it, also when the radio host
+                # did not cut off what a failed write left
+                self.files.truncate(self.size)
+                self.files.close()
+                self.closed = True      # a close that failed is asked again as the capture unwinds
+            else:                       # remove: the file this call made, its header not in
+                self.files.remove(self.path)
+        except RingCorrupt as error:
+            return {'error': {'reason': error.reason, 'detail': str(error.message).split('): ', 1)[-1]}}
+        except OSError as error:
+            return {'error': {'errno': error.errno, 'strerror': error.strerror or str(error)}}
+        except Exception as error:      # a step of the wrong shape (a missing key, a value of the wrong type)
+            return {'error': {'errno': None, 'strerror': 'the file step %r failed here: %s: %s'
+                                                         % (do, type(error).__name__, error)}}
+        return {}
+
+    def abandon(self):
+        """The session ended with the capture in flight: the file, if it was made, is cut back to this host's
+        count and closed (it holds its header and the whole blocks of records written until then)."""
+        if self.files.made:
+            if not self.closed:
+                _quietly(self.files.truncate, self.size)
+            _quietly(self.files.made[0].close)
+
+
 def _sample(backend, max_frames, timeout_ms, payload, clock):
+    got = _harvest_sample(backend, max_frames, timeout_ms, payload, clock)
+    if getattr(_HARVEST, 'on', False):
+        return Harvest(*got, payload=payload)
+    return sample_result(*got, payload=payload)
+
+
+def _harvest_sample(backend, max_frames, timeout_ms, payload, clock):
+    """The frames of a sample as the ring delivered them, undecoded, and what its report needs."""
     store = 'full' if payload else 'radiotap'
     engine = _impl.engine_info()                # what serves this capture, as it is when the capture opens
     make, cls = _impl.frame_maker()
@@ -98,10 +669,7 @@ def _sample(backend, max_frames, timeout_ms, payload, clock):
         if isinstance(error, OSError) and not isinstance(error, CaptureError):
             raise _kernel(error) from None
         raise
-    return SampleResult(frames, CaptureReport.of(ring, ended, ran_ms,
-                                                 sum(1 for frame in frames if frame.cap_len < frame.len),
-                                                 sum(1 for frame in frames if frame.rtap is None),
-                                                 None, store, engine, no_signal_count(frames)), payload)
+    return frames, Tally.of(ring), ended, ran_ms, store, engine
 
 
 def capture(ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None, max_bytes=None,
@@ -124,8 +692,7 @@ def capture(ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_f
     because the socket or a write to the file failed: the file then holds the whole records written until
     then. Once the file's header is written, an interface that goes down and an interrupt (Ctrl-C) end the
     capture normally: it returns, and .capture.ended says why."""
-    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
-        raise CaptureError('invalid_argument', 'path must be an absolute path, not %r' % (path,))
+    check_path(path)
     if format not in pcap.FORMATS:
         raise CaptureError('invalid_argument', 'format must be one of %s, not %r'
                            % (', '.join(pcap.FORMATS), format))
@@ -157,14 +724,16 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
     if max_bytes is not None and len(header) > max_bytes:
         raise CaptureError('invalid_argument', 'max_bytes %d does not hold the file\'s own header of %d bytes'
                            % (max_bytes, len(header)))
-    if os.path.lexists(path):
+    # The file's steps: this host's own, or (harvesting with files) the relay's, asked in this same order
+    files = getattr(_HARVEST, 'files', None) or LocalFiles()
+    if files.exists(path):
         raise _exists(path)
-    engine = _impl.engine_info()                # what serves this capture, as it is when the capture opens
-    write = _impl.record_writer()
+    engine = files.engine(_impl.engine_info())  # what serves this capture, as it is when the capture opens
+    write = files.writer()
     # Everything this call opens is known to the handler below from the instruction it exists: the ring by
-    # its name, the file by being in `made` (it lands there inside the call that creates it).
+    # its name, the file by being in `files.made` (it lands there inside the call that creates it).
     ring = None
-    made = []
+    made = files.made
     begun = False                               # the header is in the file: from here on the file is kept
     # What the file holds, replaced in one store when a block's records are in it: its size, its frames, how
     # many of them are cut or malformed, which block the last store was for and how many of its frames it took,
@@ -179,31 +748,30 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
         # The file is made only now, with the ring open: a capture that cannot start leaves no file behind.
         # Mode "x": the call fails if anything is at that path.
         try:
-            _new_file(made, path)
-            _write_all(made[0].fileno(), header)
+            files.create(path, header)
         except OSError as error:
             raise _file_error(error, path) from None
         begun = True
         started = clock()
         deadline = None if duration_ms is None else started + duration_ms * _NS_PER_MS
         try:
-            ended = _fill(ring, made[0].fileno(), write, kind, max_frames, max_bytes, deadline, clock, path, held)
+            ended = _fill(ring, files.fileno(), write, kind, max_frames, max_bytes, deadline, clock, path, held)
         except KeyboardInterrupt:
             ended = 'interrupted'
-        _settle(made[0], ring, held[0])
+        _settle(files, ring, held[0])
         ring.close()
         ran_ms = (clock() - started) // _NS_PER_MS
         try:
-            made[0].close()
+            files.close()
         except OSError as error:
             raise _write_failed(error, path, held[0][1], held[0][0]) from None
     except BaseException as error:
         if made:
             if begun:
-                _quietly(_settle, made[0], ring, held[0])
-            _quietly(made[0].close)
+                _quietly(_settle, files, ring, held[0])
+            _quietly(files.close)
             if not begun:                       # the file is this call's own (mode "x" made it): take it away
-                _quietly(os.unlink, path)
+                _quietly(files.remove, path)
         if ring is not None:
             _abandon(ring)
         if isinstance(error, OSError) and not isinstance(error, CaptureError):
@@ -537,10 +1105,10 @@ def _fill(ring, fd, write, kind, max_frames, max_bytes, deadline, clock, path, h
             return 'max_frames'
 
 
-def _settle(out, ring, state):
+def _settle(files, ring, state):
     """Make the file and the ring say what `state` says: cut the file back to the records that were counted,
     and count of the held block the frames that are in the file."""
-    os.ftruncate(out.fileno(), state[0])
+    files.truncate(state[0])
     held = ring.held
     if held is not None:
         ring.release(taken=state[5] if held.seq == state[4] else 0)
