@@ -6155,6 +6155,18 @@ void rtw_mi_resume_process_normal(_adapter *padapter)
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		iface = dvobj->padapters[i];
 		if ((iface) && rtw_is_adapter_up(iface)) {
+			/*
+			 * An interface whose own netdev is down was loaded by
+			 * the resume for another netdev of the device (its
+			 * monitor vif, another interface). Its close ended its
+			 * link and left the chip in station mode with the
+			 * beacon function off: it gets no roam and no mode
+			 * command, which would put the chip in AP mode under
+			 * an AP interface that is down.
+			 */
+			if (!(rtw_os_mon_ifaces_up(iface) & RTW_MON_FCSFAIL_IF))
+				continue;
+
 			pmlmepriv = &iface->mlmepriv;
 
 			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE)) {

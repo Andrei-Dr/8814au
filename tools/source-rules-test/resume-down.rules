@@ -81,18 +81,28 @@ in os_dep/linux/os_intfs.c rtw_dev_netdev_runs
 guard if \(dvobj->padapters\[i\] && rtw_os_mon_ifaces_up\(dvobj->padapters\[i\]\)\) => return true;
 count 1 ^return false;$
 
-# The per-interface step that follows the open (rtw_mi_resume_process_normal())
-# walks every loaded interface and asks neither the kernel's state of its
-# netdev nor the closed marks, so it also reaches a down interface the open
-# loaded for another netdev. It starts nothing there, because it only puts
-# back what an interface held at the suspend. A station roams only with a
-# roam count above 0, and the suspend sets that count only for a station that
-# is linked; a close ends the link (rtw_indicate_disconnect(), which clears
-# the linked state) before the interface is down, and nothing in the suspend
-# or the resume sets it. An AP or mesh interface gets a BSS only where one
-# ran (ap-restore.rules), and a close ends that the same way. What the step
-# still does on a down AP or mesh interface is the mode command ahead of that
-# test (rtw_ap_restore_network()): this rule does not cover it.
+# The per-interface step that follows the open (rtw_mi_resume_process_normal(),
+# one caller: the resume) walks every loaded interface, so it also reaches a
+# down interface the open loaded for another netdev. It runs for none whose
+# own netdev is down (its own, not its monitor vif's). The close of such an
+# interface ended its link and, through the disconnect command, turned the
+# beacon function off and left the chip in station mode; the step's mode
+# command for an AP or mesh interface (rtw_ap_restore_network(), ahead of its
+# test for a running BSS) would put the chip in AP mode under an interface
+# that is down, where it was not before the suspend.
+rule the resume's per-interface step runs for no interface whose own netdev is down: no roam, no mode command
+in os_dep/linux/os_intfs.c rtw_mi_resume_process_normal
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) => continue; before rtw_roaming\(iface, NULL\);
+guard if \(!\(rtw_os_mon_ifaces_up\(iface\) & RTW_MON_FCSFAIL_IF\)\) => continue; before rtw_ap_restore_network\(iface\);
+count 1 rtw_ap_restore_network\(
+
+# Under that skip, what keeps the step from starting a link on an interface
+# that held none at the suspend. A station roams only with a roam count above
+# 0, and the suspend sets that count only for a station that is linked; a
+# close ends the link (rtw_indicate_disconnect(), which clears the linked
+# state) before the interface is down, and nothing in the suspend or the
+# resume sets it. An AP or mesh interface gets a BSS only where one ran
+# (ap-restore.rules), and a close ends that the same way.
 rule the resume's per-interface step starts no link on an interface that held none at the suspend: a roam needs the count the suspend sets for a linked station alone, and a close ends the link first
 in os_dep/linux/os_intfs.c rtw_suspend_free_assoc_resource
 count 1 rtw_set_to_roam\(
