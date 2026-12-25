@@ -357,7 +357,7 @@ class FakeTransport(Transport):
         self.modeled = set()
         self.streams = []  # (ifname, FakeKernel) of every capture stream the session opened with stream()
         self.frame_txs = []  # every frame transmit socket (FakeFrameTx) the session opened, in order
-        self._cookie = 0     # cfg80211_assign_cookie: the wiphy's last cookie
+        self._cookie = 0     # the last cookie drawn (cfg80211_assign_cookie, or the driver's counter on older kernels)
         self._recorded_wlan0 = _recorded_iface()
 
     def model(self, owed_id):
