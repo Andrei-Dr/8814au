@@ -1964,8 +1964,12 @@ update_beacon:
 		#endif
 	}
 
-	/* the start is a command: its thread cannot wait out a survey, it ends it */
-	rtw_scan_wait_completed_or_end(padapter);
+	/*
+	 * Off the command thread the survey is waited out. On it (the start is
+	 * a command) the wait returns at once: the survey, which only that
+	 * thread can move, is not aborted and goes on under the BSS.
+	 */
+	rtw_scan_wait_completed(padapter);
 
 	_rtw_iface_undersurvey_chk(__func__, padapter);
 	/* send beacon */

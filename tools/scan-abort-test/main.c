@@ -439,19 +439,20 @@ int main(void)
 	advance(30);
 	caller_is_cmd_thread = true;
 	t0 = now;
-	rtw_scan_wait_completed_or_end(&adapter);
+	rtw_scan_wait_completed(&adapter);
 	CHECK("it does not sleep", now == t0);
-	CHECK("the survey is told to end", under_survey() && e->scan_abort);
+	CHECK("it aborts nothing: the scan was asked for", under_survey() && !e->scan_abort && !e->scan_aborted);
+	CHECK("the survey's timer is left alone", e->survey_timer.armed && e->survey_timer.at > now);
 	caller_is_cmd_thread = false;
-	advance(1);
-	CHECK("the survey ends with the next command", !under_survey() && e->scan_state == SCAN_DISABLE && visits == 1);
-	CHECK("answered once, aborted", answers == 1 && indications == 1 && last_aborted);
+	advance(SURVEY_TO * N_CH + 50);
+	CHECK("the survey goes on and visits every channel", !under_survey() && e->scan_state == SCAN_DISABLE && visits == N_CH);
+	CHECK("answered once, complete, as it always was", answers == 1 && indications == 1 && !last_aborted);
 
 	reset("the BSS start's wait off the command thread");
 	start_survey(0);
 	advance(30);
 	t0 = now;
-	rtw_scan_wait_completed_or_end(&adapter);
+	rtw_scan_wait_completed(&adapter);
 	CHECK("the survey is waited out", !under_survey() && now > t0 && visits == N_CH);
 	CHECK("answered once, complete", answers == 1 && indications == 1 && !last_aborted);
 

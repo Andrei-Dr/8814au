@@ -34,14 +34,17 @@ in core/rtw_mlme.c _rtw_wait_scan_done
 need bool on_cmd_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;
 order if \(_TRUE == abort && pmlmeext->scan_abort\) => kick_survey_timer\(pmlmeext\); => if \(on_cmd_thread\) => break; => rtw_msleep_os\(20\);
 
-rule the BSS start's wait ends a survey on the command thread and waits it out elsewhere
-in core/rtw_mlme.c rtw_scan_wait_completed_or_end
-order if \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\) => rtw_scan_abort\(adapter\); => else => rtw_scan_wait_completed\(adapter\);
+rule a wait for the survey's end aborts nothing, on any thread
+in core/rtw_mlme.c rtw_scan_wait_completed
+need _rtw_wait_scan_done\(adapter, _FALSE, ss->scan_timeout_ms\);
+never scan_abort
 
-rule the BSS start takes that wait before it resumes the beacon
+rule the BSS start waits for the survey before it resumes the beacon, and aborts no scan
 in core/rtw_ap.c start_bss_network
-order rtw_scan_wait_completed_or_end\(padapter\); => ResumeTxBeacon\(padapter\);
-never rtw_scan_wait_completed\(padapter\);
+order rtw_scan_wait_completed\(padapter\); => ResumeTxBeacon\(padapter\);
+never rtw_scan_abort
+never rtw_mi_scan_abort
+never rtw_scan_wait_completed_or_end\(
 
 rule the abort that does not wait brings the timer forward too
 in core/rtw_mlme.c rtw_scan_abort_no_wait
