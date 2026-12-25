@@ -96,7 +96,7 @@ bcn-interval-test	none	bcn_cut.h: 4 of the 5 functions found
 bf-entry-test	kill	FAIL test_no_row:112: row 3 inactive: the index became 03
 bf-entry-test	none	FAIL undefined behavior: bf_funcs.h:40:9: runtime error: member access within null pointer of type 'struct cmn_sta_info'
 bf-entry-test	none	extract.sh: ^beamforming_init_entry[(] not found in ../src/hal/phydm/phydm_beamforming.c
-rssi-unknown-test	kill	FAIL test_register:83: RSSI -1: start level 1, not 0
+rssi-unknown-test	kill	FAIL test_register:83: RSSI -1: start level 0, not 1
 rssi-unknown-test	none	FAIL undefined behavior: ru_funcs.h:40:9: runtime error: member access within null pointer of type 'struct cmn_sta_info'
 rssi-unknown-test	none	extract.sh: ^phydm_ra_registed[(] not found in ../src/hal/phydm/phydm_rainfo.c
 rssi-unknown-test	none	rssi-unknown: 0 of 43 checks failed

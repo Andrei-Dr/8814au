@@ -6,8 +6,8 @@
  * for the rate adaptation (cut out of the source by extract.sh) take -1 as
  * "not measured", never as the unsigned 255, the strongest signal:
  * - the registration of a peer with the firmware's rate adaptation picks the
- *   start level by the signal, and a peer not measured yet gets level 0 (no
- *   level of the driver's choosing), as a weak one does;
+ *   start level by the signal, and a peer not measured yet gets level 1, the
+ *   level it took while the -1 read as 255: the start level does not change;
  * - the RSSI command (H2C 0x42) is not sent for such a peer;
  * - the smallest and largest RSSI over the peers leave it out, and when no
  *   peer is measured yet they keep the values they had.
@@ -68,7 +68,7 @@ static void test_register(void)
 		s8 rssi;
 		u8 level;
 	} c[] = {
-		{ -1, 0 },	/* not measured yet */
+		{ -1, 1 },	/* not measured yet */
 		{ 0, 0 }, { 1, 0 }, { 2, 3 }, { 20, 3 }, { 21, 2 }, { 40, 2 }, { 41, 1 }, { 100, 1 },
 	};
 	unsigned int i;
@@ -86,6 +86,10 @@ static void test_register(void)
 		      "RSSI %d: ra_reg_rssi_unknown is %d, not %d", c[i].rssi,
 		      ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown), c[i].rssi < 0);
 	}
+
+	/* phydm takes the RSSI signed, as its callers hold it: a -1 arrives as -1 */
+	CHECK(__builtin_types_compatible_p(__typeof__(&phydm_ra_registed), void (*)(void *, u8, s8)),
+	      "phydm_ra_registed() does not take the RSSI as an s8");
 
 	/* the count runs over registrations */
 	reset();
