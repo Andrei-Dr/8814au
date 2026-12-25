@@ -6507,15 +6507,15 @@ perl s/_rtw_wait_scan_done\(adapter, _FALSE, ss->scan_timeout_ms\);/_rtw_wait_sc
 
 mutant regression 3421 (scan-dwell.rules): the duration a measurement request names is the dwell of the survey's channel timer again
 file core/rtw_rm.c
-perl s/\tparm\.meas_duration = prm->q\.meas_dur;/\tparm.duration = prm->q.meas_dur;/
+perl s/(\t\/\* parm\.bw = BW_20M; \*\/\n)/\tparm.duration = prm->q.meas_dur;\n$1/
 
 mutant regression 3422 (scan-dwell.rules): the survey's state takes a measurement's duration where its request names no dwell
 file core/rtw_mlme_ext.c
 perl s/\tss->duration = parm->duration;/\tss->duration = parm->duration ? parm->duration : parm->meas_duration;/
 
-mutant regression 3423 (scan-dwell.rules): the scan's timeout estimate loses the duration of a measurement request
+mutant regression 3522 (scan-dwell.rules): the scan's timeout is worked out from the duration a peer's measurement request names: about 46 minutes of watchdog for the longest
 file core/rtw_cmd.c
-perl s/pparm->duration \? pparm->duration : pparm->meas_duration\)/pparm->duration)/
+perl s/rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\)/rtw_scan_timeout_decision(padapter, !pparm ? 0 : pparm->duration ? pparm->duration : pparm->meas_duration)/
 
 mutant regression 3424 (scan-dwell.rules): a request that named a dwell and got no survey is reported complete again
 file os_dep/linux/ioctl_cfg80211.c

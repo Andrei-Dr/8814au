@@ -55,7 +55,6 @@ struct sitesurvey_parm {
 	struct rtw_ieee80211_channel ch[RTW_CHANNEL_SCAN_AMOUNT];
 	u32 token;
 	u16 duration;		/* the dwell per channel a user's request named: the channel timer */
-	u16 meas_duration;	/* the duration a measurement request named */
 	u8 igi;
 	u8 bw;
 };

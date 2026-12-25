@@ -410,10 +410,10 @@ int rm_sitesurvey(struct rm_obj *prm)
 	parm.igi = 0;
 	parm.token = prm->rmid;
 	/*
-	 * the request's duration is a peer's: it goes to the scan's timeout
-	 * estimate, never into parm.duration, the channel timer's dwell
+	 * the duration the request names is a peer's and sets no timer: the
+	 * survey runs for its own time per channel, and the scan's timeout is
+	 * worked out from that
 	 */
-	parm.meas_duration = prm->q.meas_dur;
 	/* parm.bw = BW_20M; */
 
 	rtw_sitesurvey_cmd(prm->psta->padapter, &parm);

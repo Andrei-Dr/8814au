@@ -34,7 +34,8 @@ count 1 set_survey_timer\(pmlmeext, scan_ms\);
 
 rule the scan's timeout is worked out from the dwell its own request names, not the last survey's
 in core/rtw_cmd.c rtw_sitesurvey_cmd
-call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, !pparm \? 0 : pparm->duration \? pparm->duration : pparm->meas_duration\); inside if \(res == _SUCCESS\) \{
+call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\); inside if \(res == _SUCCESS\) \{
+never meas_dur
 in core/rtw_mlme_ext.c rtw_scan_timeout_decision
 guard if \(duration\) => scan_ms = duration;
 never ss->duration
@@ -49,18 +50,19 @@ rule the survey step of a build with a fixed time per channel declares what it r
 in core/rtw_mlme_ext.c sitesurvey_cmd_hdl under CONFIG_ATMEL_RC_PATCH
 need struct mlme_priv \*pmlmepriv = &padapter->mlmepriv;
 
-# The duration a radio measurement request names is a peer's. It reaches the
-# scan's timeout estimate (above) through a field of its own and nothing else:
-# the survey's channel timer runs for the dwell of a user's scan request only.
-rule a measurement request's duration never becomes the dwell of the survey's channel timer
+# The duration a radio measurement request names is a peer's. It sets no timer:
+# the survey's channel timer runs for the dwell of a user's scan request only,
+# and the scan's timeout (above) is worked out from the time the survey takes.
+rule a measurement request's duration sets no timer of the survey
 in core/rtw_rm.c rm_sitesurvey under CONFIG_RTW_80211K
-count 1 parm\.meas_duration = prm->q\.meas_dur;
+need rtw_sitesurvey_cmd\(prm->psta->padapter, &parm\);
 never parm\.duration
+never meas_dur
 in core/rtw_mlme_ext.c sitesurvey_res_reset
 count 1 ss->duration = parm->duration;
-never meas_duration
+never meas_dur
 in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
-never meas_duration
+never meas_dur
 
 # A request that names a dwell and gets no survey of its own was not carried
 # out: it is reported aborted, never complete from the last survey's results

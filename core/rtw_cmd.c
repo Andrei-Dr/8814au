@@ -1262,10 +1262,11 @@ u8 rtw_sitesurvey_cmd(_adapter *padapter, struct sitesurvey_parm *pparm)
 		pmlmepriv->scan_start_time = rtw_get_current_time();
 		/*
 		 * the survey state takes the request only when the command runs: give
-		 * its time per channel now, the dwell a user's scan named, else the
-		 * duration of a measurement request (the estimate is all that takes it)
+		 * its time per channel now, the dwell a user's scan named. Nothing
+		 * else names one: the duration of a measurement request is a peer's,
+		 * and the survey does not run for it
 		 */
-		scan_timeout_ms = rtw_scan_timeout_decision(padapter, !pparm ? 0 : pparm->duration ? pparm->duration : pparm->meas_duration);
+		scan_timeout_ms = rtw_scan_timeout_decision(padapter, pparm ? pparm->duration : 0);
 		mlme_set_scan_to_timer(pmlmepriv,scan_timeout_ms);
 
 		rtw_led_control(padapter, LED_CTL_SITE_SURVEY);
