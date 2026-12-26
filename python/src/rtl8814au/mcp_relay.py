@@ -192,7 +192,7 @@ def _result_why(m, op, params, env, files):
         from ._capture.session import quoted
         return 'the radio host answered %s with a result of another op (harvest %s)' % (op, quoted(kind))
     if op == 'monitor.exchange':
-        why = _end_why(m, params, result, files)
+        why = _end_why(params, result, files)
         return None if why is None else ('the radio host answered monitor.exchange with an end no exchange gives (%s)'
                                          % why)
     if op != 'monitor.capture':
@@ -256,21 +256,15 @@ END_RES_KEYS = frozenset(('sent', 'errors', 'first_errno', 'stopped_at_deadline'
 MAX_ERRNO = 4095        # an errno is 1 to 4095 (the kernel's MAX_ERRNO)
 
 
-def _arg(m, op, params, name):
-    """The client's NAME argument of the call PARAMS as the op takes it: its own value, or the catalog's default."""
-    given = params['args'].get(name)
-    if given is not None:
-        return given
-    return next((p['schema'].get('default') for p in m.methods[op]['params'] if p['name'] == name), None)
-
-
 def _whole(v, lo, hi):
     return type(v) is int and lo <= v <= hi
 
 
-def _end_why(m, params, end, files):
+def _end_why(params, end, files):
     """Why END, a radio host's end of the exchange of the call PARAMS (FILES its CaptureFiles, the window open), is
-    not one monitor.exchange gives, or None."""
+    not one monitor.exchange gives, or None. It is held to the values the op ran on: the client's count and
+    window_ms as the binder gave them (files.count, files.window_ms: ints), and the frames the window was opened
+    on (the client's, or the pcap frames this host read; the window step takes none else)."""
     if set(end) != END_KEYS:
         return 'its fields are not the %d an exchange gives' % len(END_KEYS)
     res = end['res']
@@ -279,9 +273,8 @@ def _end_why(m, params, end, files):
     if any(type(v) is not bool for v in (end['radar'], end['down'], end['stopped'], res['stopped_at_deadline'])):
         return 'radar, down, stopped or stopped_at_deadline is not true or false'
     frames = files.dot11 if files.dot11 is not None else files.sent_pcap
-    count = _arg(m, 'monitor.exchange', params, 'count')
     total = end['total']
-    if not (_whole(total, 0, U64 - 1) and (frames is None or type(count) is not int or total == count * len(frames))):
+    if not (_whole(total, 0, U64 - 1) and total == files.count * len(frames)):
         return 'its total is not the call\'s count times its frames'
     sent, errors = res['sent'], res['errors']
     if not (_whole(sent, 0, total) and _whole(errors, 0, total - sent)):
@@ -292,7 +285,7 @@ def _end_why(m, params, end, files):
         return 'its first_errno is no errno'
     if not _whole(end['freq'], 1, FREQ_MOST):
         return 'its freq is no channel frequency'
-    if not (type(end['window_ms']) is int and end['window_ms'] == _arg(m, 'monitor.exchange', params, 'window_ms')):
+    if not (type(end['window_ms']) is int and end['window_ms'] == files.window_ms):
         return 'its window_ms is not the call\'s own'
     if not (end['cut_ms'] is None if not end['stopped'] else _whole(end['cut_ms'], 0, _most_ms(params))):
         return 'its cut_ms is not one its window gives'
@@ -326,7 +319,8 @@ def call_files(m, op, params):
         # tells frames apart by the client's own match rule and sent frames, never the step's: as the binder
         # checked them above, parsed once
         return session.CaptureFiles(pcap=bound['pcap'], rule=checked['rule'], dot11=checked['frames'],
-                                    exchange=bound['max_answers'], dry_run=dry)
+                                    exchange=bound['max_answers'], dry_run=dry, count=bound['count'],
+                                    window_ms=bound['window_ms'])
     return session.CaptureFiles(pcap=bound['pcap'], dry_run=dry)
 
 

@@ -414,8 +414,11 @@ class CaptureFiles(object):
     host refuses before the op runs, so an honest one asks none."""
 
     def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
-                 max_frames=None, max_bytes=None, rule=None, dot11=None, dry_run=False, barred=None):
+                 max_frames=None, max_bytes=None, rule=None, dot11=None, dry_run=False, barred=None, count=None,
+                 window_ms=None):
         self.barred = barred
+        # an exchange's count and window_ms as the binder gave them to the op: what its end is held to
+        self.count, self.window_ms = count, window_ms
         self.dry_run = dry_run      # the client asked a dry run: it makes, writes and opens nothing
         # the client's checked exchange rule and frames (bytes); with a pcap, its frames are read for the call
         self.rule, self.dot11 = ({} if rule is None else rule), dot11
