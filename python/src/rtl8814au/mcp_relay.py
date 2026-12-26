@@ -193,8 +193,13 @@ def _result_why(m, op, params, env, files):
         return 'the radio host answered %s with a result of another op (harvest %s)' % (op, quoted(kind))
     if op == 'monitor.exchange':
         why = _end_why(params, result, files)
-        return None if why is None else ('the radio host answered monitor.exchange with an end no exchange gives (%s)'
-                                         % why)
+        if why is not None:
+            return 'the radio host answered monitor.exchange with an end no exchange gives (%s)' % why
+        warnings = env.get('warnings')
+        if not isinstance(warnings, list) or any(type(w) is not str for w in warnings):
+            return 'the radio host answered monitor.exchange with warnings that are not a list of text'
+        env['warnings'] = held_warnings(warnings)
+        return None
     if op != 'monitor.capture':
         return None
     if not (files.begun and files.closed):
@@ -254,6 +259,26 @@ def _most_ms(params):
 END_KEYS = frozenset(('$harvest', 'res', 'total', 'freq', 'radar', 'down', 'stopped', 'window_ms', 'cut_ms'))
 END_RES_KEYS = frozenset(('sent', 'errors', 'first_errno', 'stopped_at_deadline'))
 MAX_ERRNO = 4095        # an errno is 1 to 4095 (the kernel's MAX_ERRNO)
+
+
+# The radio host's warnings of an exchange answer, held like its other words: text only, each cut at WARNING_MOST
+# (marked) and at most WARNINGS_MOST of them. The SDK's own wording comes whole: the longest warning an exchange
+# words on the radio host (an RTS before group frames sent with no_ack) runs under 300 characters with counts of
+# 7 digits. The radio host's own words in them (a module's rtw_api, a kernel value this SDK does not know) are
+# what is cut; one warning per unknown kernel value can be many, so the rest are counted in a last entry.
+WARNING_MOST = 512
+WARNINGS_MOST = 256
+
+
+def held_warnings(warnings):
+    """WARNINGS, a radio host's list of text, each cut at WARNING_MOST (marked), and when there are more than
+    WARNINGS_MOST, the first WARNINGS_MOST - 1 and a last entry counting the rest. Holding twice gives what
+    holding once gives."""
+    from ._capture.frame import host_text
+    held = [host_text(w, WARNING_MOST) for w in warnings[:WARNINGS_MOST]]
+    if len(warnings) > WARNINGS_MOST:
+        held[-1] = 'and %d more warnings of the radio host, not shown' % (len(warnings) - WARNINGS_MOST + 1)
+    return held
 
 
 def _whole(v, lo, hi):

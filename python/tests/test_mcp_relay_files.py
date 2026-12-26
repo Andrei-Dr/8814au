@@ -57,8 +57,11 @@ for line in inp:
         send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': said}})
         continue
     result = json.loads(os.environ.get('RELAY_TEST_RESULT', '{}'))
-    send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True, 'op': msg['params']['op'], 'result': result,
-                                                        'warnings': []}})
+    env = {'ok': True, 'op': msg['params']['op'], 'result': result,
+           'warnings': json.loads(os.environ.get('RELAY_TEST_WARNINGS', '[]'))}
+    if os.environ.get('RELAY_TEST_WARNINGS') == '"DROP"':
+        del env['warnings']
+    send({'jsonrpc': '2.0', 'id': msg['id'], 'result': env})
 ''' % SRC
 
 
@@ -1467,3 +1470,47 @@ def test_an_exchange_end_no_exchange_gives_is_refused_as_permission(tmp_path, mo
     assert env['ok'] is False and env['error']['code'] == 'permission', env
     assert 'an end no exchange gives' in env['error']['message'], env['error']['message']
     assert len(env['error']['message']) < 300
+
+
+# what the ring send loop of transport_linux gives: errors counted with no errno at the deadline (frames the
+# kernel never read), an errno named by a refusal that counted no frame, and frames counted nowhere at a stop
+@pytest.mark.parametrize('change', [
+    dict(total=3, res_errors=1, res_stopped_at_deadline=True), dict(res_first_errno=105),
+    dict(total=3, res_stopped_at_deadline=True), dict(total=3, res_errors=2, res_first_errno=None)])
+def test_an_end_the_send_loops_give_is_taken(tmp_path, monkeypatch, change):
+    env = exchanged(tmp_path, monkeypatch, honest_end(**change), {'count': 3} if 'total' in change else None)
+    assert env['ok'] is True, env
+
+
+def warned(tmp_path, monkeypatch, warnings):
+    """The relayed envelope of an honest exchange whose radio host answers WARNINGS ("DROP": none at all)."""
+    monkeypatch.setenv('RELAY_TEST_WARNINGS', json.dumps(warnings))
+    return exchanged(tmp_path, monkeypatch, honest_end())
+
+
+# before, a warnings that is no list escaped _finish as TypeError (the call answered unavailable and the session
+# was dropped), and a list of anything was handed on as the radio host sent it
+@pytest.mark.parametrize('warnings', ['DROP', None, 'a word', {'w': 'x'}, 7, [7], ['ok', None], [['x']], [{}],
+                                      [True]])
+def test_an_exchange_answer_whose_warnings_are_not_words_is_refused_as_permission(tmp_path, monkeypatch, warnings):
+    env = warned(tmp_path, monkeypatch, warnings)
+    assert env['ok'] is False and env['error']['code'] == 'permission', env
+    assert 'warnings' in env['error']['message'] and len(env['error']['message']) < 300, env['error']['message']
+
+
+def test_the_radio_hosts_warnings_are_cut_and_bounded_and_its_own_come_whole(tmp_path, monkeypatch):
+    own = ['tx asks for rts, which the driver passes over: an RTS no station would answer (the frame is sent with '
+           'no_ack and 1000 of the 1000 frames are sent to a group address or name no receiver): those frames go '
+           'without it; it counts each such frame in tx_inject_req_ignored (tx.ignored request rts)']
+    env = warned(tmp_path, monkeypatch, own)
+    assert env['ok'] is True and env['warnings'] == own, env['warnings']
+    long = 'w' * 100000         # the hostile host reads its answer from the environment: kept under ARG_MAX
+    env = warned(tmp_path, monkeypatch, [long, 'short'])
+    assert env['ok'] is True and env['warnings'] == [long[:mcp_relay.WARNING_MOST] + '... (cut)', 'short']
+    many = ['dfs_state of %d MHz: unknown' % n for n in range(3000)]
+    env = warned(tmp_path, monkeypatch, many)
+    most = mcp_relay.WARNINGS_MOST
+    assert env['ok'] is True and len(env['warnings']) == most, len(env['warnings'])
+    assert env['warnings'][:most - 1] == many[:most - 1]
+    assert env['warnings'][-1] == 'and %d more warnings of the radio host, not shown' % (len(many) - most + 1)
+    assert env['warnings'] == mcp_relay.held_warnings(env['warnings'])       # holding twice gives what once gives
