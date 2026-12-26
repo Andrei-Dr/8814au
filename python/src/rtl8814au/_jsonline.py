@@ -14,8 +14,14 @@ import re
 # 64 leaves that more than three times over and sits more than ten times below the lowest decoder limit (3.11).
 MAX_DEPTH = 64
 
-# a JSON string, its escapes included; a lone quote of a line that is not JSON does not match and stays
-_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+# A JSON string, its escapes included, or an unclosed one to the line's end (a line that is not JSON, which the
+# decoder refuses whatever is counted after its quote). The cost is linear in the line for every input, by
+# construction: at each byte of a string at most one of the three parts can go on (a byte that is neither quote
+# nor backslash, a backslash and the byte after it, the closing quote), so a match never backtracks over what it
+# took but for the one step out of a repeat, and with the closing quote optional every match from a quote
+# succeeds: no quote starts a failing scan to the end (the closing quote was required, so every escaped quote
+# of an unclosed string started one, quadratic), and the matches do not overlap.
+_STRING = re.compile(rb'"[^"\\]*(?:\\.[^"\\]*)*"?', re.DOTALL)
 _NOT_BRACKETS = bytes(b for b in range(256) if b not in b'[]{}')
 _OPEN = frozenset(b'[{')
 

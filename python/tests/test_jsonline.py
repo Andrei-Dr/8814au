@@ -4,7 +4,9 @@
 bytes before it is decoded, so a line nested too deep is refused the same way on every interpreter, whatever
 depth its decoder would reach before a RecursionError."""
 import json
+import sys
 import threading
+import time
 
 import pytest
 
@@ -90,3 +92,155 @@ def test_rtl8814au_do_refuses_args_text_nested_too_deep_in_the_bounds_words():
     replies, _ = session([INIT, call('rtl8814au_do', {'op': 'iface.list', 'args': nested(LIMIT + 1)})])
     env = envelope(replies[1])
     assert env['ok'] is False and 'args is not JSON: nested deeper than %d' % LIMIT in env['error']['message']
+
+
+# The count is linear in the line for every input. Each adversarial family of the string pattern, at 1 MiB and at
+# an eighth of the relay's own line limit, comes back within a budget of 0.5 s per MiB: more than ten times what
+# its slowest family takes (a million quotes, about 0.04 s per MiB on 3.11, 3.12 and 3.15), and far below the
+# quadratic scan of a required closing quote (an unclosed string of escaped quotes: 0.3 s at 10 KB, 27 s at
+# 100 KB, about 45 min at 1 MiB).
+BUDGET_S_PER_MIB = 0.5
+MIB = 1 << 20
+OPEN = b'[' * (LIMIT + 6)          # past the shortcut: more openings than the bound
+
+
+def unclosed_escaped_quotes(n):
+    return OPEN + b'"' + b'\\"' * (n // 2)
+
+
+FAMILIES = {
+    'unclosed string of escaped quotes': unclosed_escaped_quotes,
+    'closed string of escaped quotes': lambda n: OPEN + b'"' + b'\\"' * (n // 2) + b'"',
+    'even backslash run, unclosed': lambda n: OPEN + b'"' + b'\\' * (n - n % 2),
+    'odd backslash run, unclosed': lambda n: OPEN + b'"' + b'\\' * (n | 1),
+    'even backslash runs between quotes': lambda n: OPEN + (b'"' + b'\\' * 64 + b'"') * (n // 66),
+    'odd backslash runs between quotes': lambda n: OPEN + (b'"' + b'\\' * 63 + b'"') * (n // 65),
+    'alternating quote and backslash': lambda n: OPEN + b'"\\' * (n // 2),
+    'alternating backslash and quote': lambda n: OPEN + b'\\"' * (n // 2),
+    'a million quotes': lambda n: OPEN + b'"' * n,
+    'openings inside one string': lambda n: b'"' + b'[' * n + b'"',
+    'openings inside one unclosed string': lambda n: b'"' + b'[' * n,
+    'bracket and quote interleaved': lambda n: b'["' * (n // 2),
+    'quote and bracket interleaved': lambda n: b'"[' * (n // 2),
+    'brackets, escaped quotes and quotes': lambda n: (b'[\\""' * (n // 4)),
+}
+
+
+@pytest.mark.parametrize('size', [MIB, mcp_relay.MAX_LINE_BYTES // 8], ids=['1MiB', 'limit/8'])
+@pytest.mark.parametrize('family', sorted(FAMILIES))
+def test_the_count_is_linear_in_the_line_for_every_adversarial_family(family, size):
+    line = FAMILIES[family](size)
+    assert len(line) >= size // 2
+    budget = BUDGET_S_PER_MIB * len(line) / MIB
+    for raw in (line, line.decode('latin-1')):
+        t0 = time.perf_counter()
+        _jsonline.deeper_than(raw)
+        took = time.perf_counter() - t0
+        assert took < budget, '%s: %.3f s for %d bytes, over %.3f s' % (family, took, len(line), budget)
+
+
+def test_the_relay_refuses_an_unclosed_string_of_escaped_quotes_in_its_read_at_once(tmp_path):
+    # the line the review timed (0.3 s at 10 KB, quadratic): with 100 KB of escaped quotes and over 64 openings
+    # before them it is refused as nested too deep at once, never a hang (28 s with the quadratic scan)
+    script = tmp_path / 'radio.py'
+    script.write_text('import sys\nsys.stdin.readline()\nsys.stdout.buffer.write(%r + b"\\n")\nsys.stdout.flush()\n'
+                      'sys.stdin.readline()\n' % unclosed_escaped_quotes(100000))
+    caller = mcp_relay.RemoteCaller([sys.executable, str(script)])
+    try:
+        t0 = time.perf_counter()
+        env = caller.call('iface.list', {}, timeout_ms=1000)
+        took = time.perf_counter() - t0
+    finally:
+        caller.close(1)
+    assert env['ok'] is False and env['error']['code'] in ('unavailable', 'drift'), env
+    assert took < 3.0, took
+
+
+def reference_deeper(raw, limit):
+    """The count as a plain loop over the bytes: outside a string a quote opens one, [ and { go one deeper, ] and }
+    one up (never below the line); inside a string a backslash takes the byte after it, a quote closes it. An
+    unclosed string runs to the line's end."""
+    depth, inside, i, n = 0, False, 0, len(raw)
+    while i < n:
+        c = raw[i]
+        if inside:
+            if c == 0x5c:
+                i += 1
+            elif c == 0x22:
+                inside = False
+        elif c == 0x22:
+            inside = True
+        elif c in (0x5b, 0x7b):
+            depth += 1
+            if depth > limit:
+                return True
+        elif c in (0x5d, 0x7d) and depth:
+            depth -= 1
+        i += 1
+    return False
+
+
+def corpus(seed, count):
+    """COUNT (line, limit) pairs: valid JSON (nested values with strings full of quotes, backslashes, brackets
+    and other text), near-JSON (valid lines with bytes deleted, inserted or swapped) and garbage."""
+    import random
+    rnd = random.Random(seed)
+    words = ['', 'a', '"', '\\', '[', ']', '{', '}', '\\"', '"\\', '\\\\', 'é', '\u2028', '\x00', '\ud800', '[{"']
+
+    def value(d):
+        k = rnd.random()
+        if d > 0 and k < 0.35:
+            return [value(d - 1) for _ in range(rnd.randrange(4))]
+        if d > 0 and k < 0.6:
+            return dict((''.join(rnd.choice(words) for _ in range(rnd.randrange(3))), value(d - 1))
+                        for _ in range(rnd.randrange(3)))
+        if k < 0.85:
+            return ''.join(rnd.choice(words) for _ in range(rnd.randrange(6)))
+        return rnd.choice([0, -1, 2.5, True, None])
+
+    special = b'[]{}"\\ ,:'
+    out = []
+    for i in range(count):
+        kind = i % 3
+        line = json.dumps(value(rnd.randrange(12)), ensure_ascii=rnd.random() < 0.5).encode('utf-8', 'surrogatepass')
+        if kind == 1:
+            b = bytearray(line)
+            for _ in range(1 + rnd.randrange(4)):
+                at = rnd.randrange(len(b) + 1)
+                op = rnd.randrange(3)
+                if op == 0 and at < len(b):
+                    del b[at]
+                elif op == 1:
+                    b.insert(at, rnd.choice(special))
+                elif at < len(b):
+                    b[at] = rnd.choice(special)
+            line = bytes(b)
+        elif kind == 2:
+            line = bytes(rnd.choice(special) if rnd.random() < 0.8 else rnd.randrange(256)
+                         for _ in range(rnd.randrange(200)))
+        out.append((line, rnd.choice([0, 1, 2, 3, 4, 5, 8])))
+    return out
+
+
+def test_the_count_agrees_with_a_plain_loop_on_valid_near_and_garbage_lines():
+    cases = corpus(20261226, 30000)
+    deep = 0
+    for line, limit in cases:
+        want = reference_deeper(line, limit)
+        deep += want
+        assert _jsonline.deeper_than(line, limit) is want, (line[:120], limit)
+    # the corpus tells the two apart where it matters: many lines on each side of their bound
+    assert 3000 < deep < len(cases) - 3000, deep
+
+
+@pytest.mark.parametrize('k', [LIMIT - 1, LIMIT, LIMIT + 1])
+@pytest.mark.parametrize('shape', ['arrays', 'objects', 'strings', 'escaped', 'unclosed'])
+def test_the_count_agrees_with_a_plain_loop_at_the_bound(k, shape):
+    line = {'arrays': '[' * k + ']' * k,
+            'objects': '{"a":' * k + '1' + '}' * k,
+            'strings': '[' * k + '"[{\\"]"' + ']' * k,
+            'escaped': '[' * k + '"\\\\"' + ']' * k,
+            'unclosed': '[' * k + '"\\"[[[['}[shape].encode()
+    want = reference_deeper(line, LIMIT)
+    assert want is (k > LIMIT)
+    assert _jsonline.deeper_than(line) is want and _jsonline.deeper_than(line.decode()) is want
