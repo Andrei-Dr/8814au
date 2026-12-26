@@ -1482,6 +1482,22 @@ def test_an_end_the_send_loops_give_is_taken(tmp_path, monkeypatch, change):
     assert env['ok'] is True, env
 
 
+def test_an_exchange_end_with_no_frames_or_count_the_call_has_is_refused_before_the_check(tmp_path, monkeypatch):
+    # the end check holds the total to the call's own frames and bound count: an end of a pcap exchange whose
+    # window opened on frames this host never read, or of a call the binder bars, never reaches it
+    path = tmp_path / 'one.pcap'
+    path.write_bytes(struct.pack('=IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 262144, 105)
+                     + struct.pack('=IIII', 0, 0, len(DATA_FRAME), len(DATA_FRAME)) + DATA_FRAME)
+    window = {'do': 'window', 'rule': {}, 'dot11': [b64(DATA_FRAME)], 'listen_epoch': 1, 't0_epoch': 1,
+              'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 64}
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(honest_end()))
+    for args, steps in (({'ifname': 'wlan0', 'pcap': str(path)}, [window]),
+                        ({'ifname': 'wlan0', 'frames': [DATA_FRAME.hex()], 'count': 2.0}, [window]),
+                        ({'ifname': 'wlan0', 'frames': [DATA_FRAME.hex()], 'count': 2.0}, [])):
+        env, _ = hostile_call(tmp_path, monkeypatch, 'monitor.exchange', args, steps)
+        assert env['ok'] is False and env['error']['code'] == 'permission', (args, steps, env)
+
+
 def warned(tmp_path, monkeypatch, warnings):
     """The relayed envelope of an honest exchange whose radio host answers WARNINGS ("DROP": none at all)."""
     monkeypatch.setenv('RELAY_TEST_WARNINGS', json.dumps(warnings))
