@@ -1367,7 +1367,7 @@ def test_the_endpoint_gives_up_on_a_silent_relay_at_the_ops_own_deadline(monkeyp
         threading.Thread(target=drain, daemon=True).start()
     t0 = time.monotonic()
     there.start()
-    there.join(0.5 + 0.5 + 1.5)
+    there.join(0.5 + 0.5 + 6)       # generous on purpose: an endpoint with no bound never ends; a busy host is slow
     took = time.monotonic() - t0
     alive = there.is_alive()
     for n, f in enumerate(ends):    # the relay's end first: an endpoint still stuck then meets a closed relay

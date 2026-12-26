@@ -572,7 +572,9 @@ def test_a_radio_host_that_stops_reading_cannot_hold_the_relay_past_the_calls_de
                                                                    allow=('transmit',))), daemon=True)
     t0 = time.monotonic()
     t.start()
-    t.join(mcp_relay.close_grace(500) + 1)
+    # the wait is generous on purpose: a relay with no bound on the write never ends, and the call's own work before
+    # the write (binding megabytes of frames) is not the stall and takes seconds on a slow or busy host
+    t.join(mcp_relay.close_grace(500) + 6)
     took = time.monotonic() - t0
     blocked = t.is_alive()
     if blocked:
