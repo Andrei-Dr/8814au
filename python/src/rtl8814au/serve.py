@@ -237,7 +237,7 @@ class Endpoint(object):
                 if not line:
                     raise BrokenPipeError('the relay ended before it answered the file step %s' % do)
                 try:
-                    msg = _jsonline.loads(line)
+                    msg = _jsonline.loads(line.decode('utf-8'))     # its lines are UTF-8, as before the bound
                 except (UnicodeDecodeError, ValueError):
                     continue
                 # a line that is not this step's answer is passed over, not an error: when an interrupt ends the
@@ -260,7 +260,7 @@ class Endpoint(object):
         """The answer to one line, or None (a notification)."""
         self._deadline = self._deadline_of(None)
         try:
-            msg = _jsonline.loads(line)
+            msg = _jsonline.loads(line.decode('utf-8'))     # its lines are UTF-8, as before the bound
         except (UnicodeDecodeError, ValueError) as e:
             return self._error(None, PARSE_ERROR, 'parse error: %s' % e)
         if not isinstance(msg, dict):

@@ -404,7 +404,7 @@ class Server(object):
                 if not line.strip():
                     continue
                 try:
-                    msg = _jsonline.loads(line)
+                    msg = _jsonline.loads(line.decode('utf-8'))     # its lines are UTF-8, as before the bound
                 except (UnicodeDecodeError, ValueError) as e:
                     reply = self._error(None, PARSE_ERROR, 'parse error: %s' % e)
                 else:

@@ -244,3 +244,61 @@ def test_the_count_agrees_with_a_plain_loop_at_the_bound(k, shape):
     want = reference_deeper(line, LIMIT)
     assert want is (k > LIMIT)
     assert _jsonline.deeper_than(line) is want and _jsonline.deeper_than(line.decode()) is want
+
+
+# Bytes are taken as json.loads takes them: UTF-8 with a BOM or without, UTF-16 and UTF-32 of either order.
+ENCODINGS = ['utf-8', 'utf-8-sig', 'utf-16', 'utf-16-le', 'utf-16-be', 'utf-32', 'utf-32-le', 'utf-32-be']
+
+
+@pytest.mark.parametrize('encoding', ENCODINGS)
+def test_bytes_in_every_encoding_json_takes_are_taken_and_counted_decoded(encoding):
+    text = '{"a": ["é ", {"b": "[[[\\"{"}], "\U0001f600": null}'
+    raw = text.encode(encoding)
+    assert _jsonline.loads(raw) == json.loads(raw) == json.loads(text)
+    assert _jsonline.loads(bytearray(raw)) == json.loads(text)
+    with pytest.raises(_jsonline.TooDeep):
+        _jsonline.loads(nested(LIMIT + 1).encode(encoding))
+    assert _jsonline.loads(nested(LIMIT).encode(encoding)) == json.loads(nested(LIMIT))
+
+
+@pytest.mark.parametrize('encoding', ['utf-16', 'utf-32'])
+def test_the_count_of_wide_bytes_is_linear_too(encoding):
+    raw = unclosed_escaped_quotes(MIB // 4).decode('ascii').encode(encoding)
+    t0 = time.perf_counter()
+    with pytest.raises(_jsonline.TooDeep):
+        _jsonline.loads(raw)
+    took = time.perf_counter() - t0
+    assert took < BUDGET_S_PER_MIB * len(raw) / MIB, (encoding, took, len(raw))
+
+
+@pytest.mark.parametrize('encoding', ['utf-8-sig', 'utf-16', 'utf-32'])
+def test_the_exported_tool_input_takes_bytes_as_json_does(encoding):
+    from rtl8814au import export, ops
+    from rtl8814au.manifest import load
+    import fake
+    caller = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport())
+    env = export.dispatch(export.tool_name('iface.list'), '{}'.encode(encoding), caller)
+    assert env['ok'] is True, env
+
+
+@pytest.mark.parametrize('encoding', ['utf-8-sig', 'utf-16'])
+def test_rtl8814au_do_takes_args_bytes_as_json_does(encoding):
+    from rtl8814au import meta, ops
+    from rtl8814au.manifest import load
+    import fake
+    env = meta.Meta(ops.Caller(load(), ops.REGISTRY, fake.FakeTransport())).call(
+        meta.DO, {'op': 'iface.list', 'args': '{}'.encode(encoding)})
+    assert env['ok'] is True, env
+
+
+@pytest.mark.parametrize('line', ['{"jsonrpc": "2.0", "id": 1, "method": "ping"}'.encode('utf-16'),
+                                  '{"jsonrpc": "2.0", "id": 1, "method": "ping"}'.encode('utf-8-sig')],
+                         ids=['utf-16', 'utf-8-bom'])
+def test_the_mcp_server_and_the_endpoint_still_read_their_lines_as_utf8(line):
+    # their lines were UTF-8 before the bound came (a line of another encoding is not JSON there): unchanged
+    from test_mcp import req, session
+    from test_mcp_relay import endpoint_lines
+    replies, _ = session([line, req(2, 'ping')])
+    assert [(r['id'], r.get('error', {}).get('code')) for r in replies] == [(None, -32700), (2, None)]
+    code, answers, _ = endpoint_lines([line, req(2, 'hello', {})])
+    assert [(a['id'], a.get('error', {}).get('code')) for a in answers] == [(None, -32700), (2, None)]

@@ -49,7 +49,10 @@ def deeper_than(raw, limit=MAX_DEPTH):
 
 
 def loads(raw, limit=MAX_DEPTH):
-    """json.loads of RAW (bytes as UTF-8, or text), refused with TooDeep when it nests deeper than LIMIT."""
+    """json.loads of RAW, refused with TooDeep when it nests deeper than LIMIT. RAW is what json.loads takes: text,
+    or bytes in UTF-8 (a BOM or not), UTF-16 or UTF-32, decoded as json.loads decodes them, and counted decoded."""
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode(json.detect_encoding(raw), 'surrogatepass')
     if deeper_than(raw, limit):
         raise TooDeep('nested deeper than %d arrays and objects' % limit)
-    return json.loads(raw.decode('utf-8') if isinstance(raw, (bytes, bytearray)) else raw)
+    return json.loads(raw)
