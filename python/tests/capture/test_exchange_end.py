@@ -11,6 +11,7 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fake  # noqa: E402
 import test_mcp_relay as t  # noqa: E402
 from rtl8814au import mcp_relay, ops  # noqa: E402
 
@@ -40,28 +41,51 @@ def replay(tmp_path, frames, linktype=105):
     return str(path)
 
 
-CASES = [(args, opts, scenario, t.WINDOW_REPLIES) for args, opts, scenario, _ in t.WINDOW_CASES] + [
-    ({}, {}, None, []),                                                  # no answer at all
-    ({'match': {'addr2': '02:00:00:00:00:09'}}, {}, None, t.WINDOW_REPLIES),     # a rule nothing matches
-    ({'count': 2}, {}, 'errors', t.WINDOW_REPLIES),                       # a frame the kernel refused
-    ({'frames': None, 'pcap': PCAP}, {}, None, t.WINDOW_REPLIES),        # a pcap replayed
-    ({'frames': None, 'pcap': PCAP, 'count': 3}, {}, None, t.WINDOW_REPLIES),
-    ({'frames': [t.PROBE.hex(), t.PROBE.hex()]}, {}, None, t.WINDOW_REPLIES),
-    ({'window_ms': 5000, 'count': 2, 'interval_ms': 10}, {'timeout_ms': 300}, 'stopped', t.WINDOW_REPLIES),
-    ({'frames': None, 'pcap': RADIOTAP, 'count': 2}, {}, 'errors', t.WINDOW_REPLIES),     # radiotap stepped over
-    ({'window_ms': None, 'count': None}, {}, None, t.WINDOW_REPLIES),               # nulls take the defaults
+def _host(names, monkeypatch):
+    """The radio host's adapter changed so that the host itself warns: 'absent' (a module with no rtw_api),
+    'other' (a module of another MAJOR, taken with strict off), 'dfs' (each radar channel in a DFS state this SDK
+    does not know: one warning per channel)."""
+    world = fake.world
+    if 'absent' in names or 'other' in names:
+        api = None if 'absent' in names else '%d.0' % (int(t.M.rtw_api.split('.')[0]) + 1)
+        monkeypatch.setattr(fake, 'world', lambda *a, **kw: world(*a, **dict(kw, rtw_api=api)))
+    if 'dfs' in names:
+        monkeypatch.setattr(fake, 'SYNTHETIC_CHANNELS', dict(
+            (f, dict(s, NL80211_FREQUENCY_ATTR_DFS_STATE=99) if 'NL80211_FREQUENCY_ATTR_DFS_STATE' in s else s)
+            for f, s in fake.SYNTHETIC_CHANNELS.items()))
+
+
+R, RTS = t.WINDOW_REPLIES, {'protect': 'rts', 'no_ack': True}       # an RTS before a group frame sent with no_ack
+CASES = [(args, opts, scenario, R, ()) for args, opts, scenario, _ in t.WINDOW_CASES] + [
+    ({}, {}, None, [], ()),                                                  # no answer at all
+    ({'match': {'addr2': '02:00:00:00:00:09'}}, {}, None, R, ()),            # a rule nothing matches
+    ({'count': 2}, {}, 'errors', R, ()),                                     # a frame the kernel refused
+    ({'frames': None, 'pcap': PCAP}, {}, None, R, ()),                       # a pcap replayed
+    ({'frames': None, 'pcap': PCAP, 'count': 3}, {}, None, R, ()),
+    ({'frames': [t.PROBE.hex(), t.PROBE.hex()]}, {}, None, R, ()),
+    ({'window_ms': 5000, 'count': 2, 'interval_ms': 10}, {'timeout_ms': 300}, 'stopped', R, ()),
+    ({'frames': None, 'pcap': RADIOTAP, 'count': 2}, {}, 'errors', R, ()),   # radiotap stepped over
+    ({'window_ms': None, 'count': None}, {}, None, R, ()),                   # nulls take the defaults
+    # the radio host's own warnings, before the window's
+    ({'tx': RTS}, {}, None, R, ()), ({}, {}, None, R, ('absent',)), ({}, {'strict': False}, None, R, ('other',)),
+    ({}, {}, 'radar', R, ('dfs',)),
+    ({'tx': RTS, 'count': 1000, 'frames': [t.PROBE.hex()] * 1000, 'window_ms': 5000}, {'strict': False,
+                                                                                      'timeout_ms': 300},
+     'radar', R, ('other', 'dfs')),
 ]
 
 
-@pytest.mark.parametrize('args,opts,scenario,replies', CASES)
+@pytest.mark.parametrize('args,opts,scenario,replies,host', CASES)
 def test_every_end_the_sdks_exchange_gives_passes_the_relays_check(monkeypatch, tmp_path, args, opts, scenario,
-                                                                   replies):
+                                                                   replies, host):
     files = {PCAP: lambda: replay(tmp_path, [t.PROBE, t.PROBE]), RADIOTAP: lambda: replay(tmp_path, [t.PROBE], 127)}
     args = dict((k, files[v]() if k == 'pcap' else v) for k, v in args.items())
     monkeypatch.setattr(t, '_scenario', _errors)
+    _host(host, monkeypatch)
     direct = t.exchange_env(monkeypatch, args, replies=replies, scenario=scenario, **opts)
     monkeypatch.undo()
     monkeypatch.setattr(t, '_scenario', _errors)
+    _host(host, monkeypatch)
     a = dict({'ifname': 'wlan0', 'frames': [t.PROBE.hex()], 'window_ms': 50}, **args)
     sent = dict({'dry_run': False, 'strict': True, 'timeout_ms': ops.DEFAULT_TIMEOUT_MS, 'allow': ['transmit']}, **opts)
     params = {'op': 'monitor.exchange', 'args': a, 'opts': sent}
@@ -71,6 +95,9 @@ def test_every_end_the_sdks_exchange_gives_passes_the_relays_check(monkeypatch, 
                                                **opts))
     assert direct['ok'] is True, direct
     assert harvested['result']['$harvest'] == 'exchange', harvested
+    assert bool(harvested['warnings']) == bool(host or args.get('tx')), harvested['warnings']
+    # the SDK's own wording is never cut: the longest here (the RTS one, 1000 frames) is 290 characters
+    assert all(len(w) < 300 for w in harvested['warnings']), harvested['warnings']
     why = mcp_relay._result_why(t.M, 'monitor.exchange', params, harvested, here)
     assert why is None, (why, harvested['result'], harvested['warnings'])
     relayed = mcp_relay._finish(harvested, here)
@@ -79,9 +106,10 @@ def test_every_end_the_sdks_exchange_gives_passes_the_relays_check(monkeypatch, 
 
 def test_the_cases_reach_every_path_of_the_end():
     # sends refused, a cut window, the deadline's stop, a radar channel, the interface down, no answer, a pcap
-    assert {s for _, _, s, _ in CASES} >= {None, 'errors', 'stopped', 'radar', 'down'}
-    assert any(r == [] for _, _, _, r in CASES) and {a.get('pcap') for a, _, _, _ in CASES} >= {PCAP, RADIOTAP}
-    assert any(o.get('timeout_ms') for _, o, _, _ in CASES)
+    assert {s for _, _, s, _, _ in CASES} >= {None, 'errors', 'stopped', 'radar', 'down'}
+    assert any(r == [] for _, _, _, r, _ in CASES) and {a.get('pcap') for a, _, _, _, _ in CASES} >= {PCAP, RADIOTAP}
+    assert any(o.get('timeout_ms') for _, o, _, _, _ in CASES)
+    assert {n for _, _, _, _, h in CASES for n in h} == {'absent', 'other', 'dfs'}
 
 
 @pytest.mark.parametrize('args,opts', [({'window_ms': 50.0}, {}), ({'count': 2.0}, {}), ({'max_answers': 3.0}, {}),
