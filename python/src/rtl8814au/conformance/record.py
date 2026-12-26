@@ -125,7 +125,9 @@ IFF_UP = 0x1  # include/uapi/linux/if.h
 NOT_RESTORED = {'txpower': 'TX POWER NOT RESTORED: set automatic by hand before %s goes up',
                 'txpower_up': 'TX POWER NOT RESTORED: take %s down and set automatic by hand'}
 # the one line of `iw dev IF info` kept beside the fixtures (iw prints the interface's level as dBm with two decimals)
-IW_TXPOWER = re.compile(r'^\s*(txpower -?\d+\.\d{2} dBm)\s*$', re.M)
+# the blanks around it stay on its line ([^\S\n], never \s, which spans lines and made a run of empty lines
+# quadratic: every line start rescanned the run)
+IW_TXPOWER = re.compile(r'^[^\S\n]*(txpower -?\d+\.\d{2} dBm)[^\S\n]*$', re.M)
 
 
 def _u32(r, name, v):
@@ -926,6 +928,15 @@ def _subdir(d, top, parts):
     return d
 
 
+def _named(path):
+    """PATH without its trailing '/' and '/.' parts, in one pass from its end ('/' and '/.' stay '/', '' stays '').
+    A pattern of nested repeats did this, exponential in a run of slashes."""
+    i = len(path)
+    while i and (path[i - 1] == '/' or (path[i - 1] == '.' and i > 1 and path[i - 2] == '/')):
+        i -= 1
+    return path[:i] or path[:1]
+
+
 def _open_out(path):
     """An fd of the directory PATH (--out), made when missing (with the directories above it) and opened without
     following a link at its own name, with trailing slashes or '/.' or without: whoever owns the directory that holds
@@ -934,7 +945,7 @@ def _open_out(path):
     component before it would take it anywhere). The directories above it are taken as named."""
     # trailing '/' and '/.' dropped, since either makes the kernel follow a link at the name before them; '/' and '/.'
     # stay '/'; '' stays '' (refused below), never the root
-    name = re.sub(r'(/+\.?)+$', '', path) or path[:1]
+    name = _named(path)
     if os.path.basename(name) == '..':
         raise SystemExit('%s ends in ..: name the output directory itself; nothing written there' % name)
     try:

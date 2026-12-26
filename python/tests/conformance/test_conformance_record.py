@@ -1402,5 +1402,51 @@ class WriteJson(unittest.TestCase):
         self.assertNotIn('os.open(a.out', src)
 
 
+# The two patterns of the recorder that see outside text (the --out name on the command line, iw's output) take
+# time linear in it: each is held to what the pattern it replaced gave, on every short input of its alphabet or a
+# seeded corpus, and timed on the input that made the old one exponential or quadratic.
+OLD_TRAILING = r'(/+\.?)+$'
+OLD_IW_TXPOWER = r'^\s*(txpower -?\d+\.\d{2} dBm)\s*$'
+
+
+def test_the_out_name_drops_its_trailing_slashes_and_dots_as_the_pattern_did():
+    import itertools
+    import re
+    for n in range(9):
+        for chars in itertools.product('/.a', repeat=n):
+            path = ''.join(chars)
+            assert record._named(path) == (re.sub(OLD_TRAILING, '', path) or path[:1]), path
+
+
+def test_the_out_name_is_cut_in_time_linear_in_it():
+    import time
+    for path in ('/' * 200000 + 'x', '/.' * 100000 + 'x', 'a' + '/' * 200000, 'a' + '/.' * 100000):
+        t0 = time.perf_counter()
+        named = record._named(path)
+        assert time.perf_counter() - t0 < 0.5, len(path)       # the pattern took 0.4 s at 23 slashes, 4x per 2
+        assert named == (path if path.endswith('x') else 'a')
+
+
+def test_the_iw_txpower_line_is_found_as_the_pattern_found_it():
+    import random
+    import re
+    old = re.compile(OLD_IW_TXPOWER, re.M)
+    rnd = random.Random(20261226)
+    parts = ['txpower 3.00 dBm', 'txpower -1.50 dBm', 'txpower 3.0 dBm', ' ', '\t', '\n', '\r', '\x85', ' ',
+             'x', 'Interface wlan0', '\ttxpower 20.00 dBm']
+    for _ in range(20000):
+        text = ''.join(rnd.choice(parts) for _ in range(rnd.randrange(12)))
+        a, b = old.search(text), record.IW_TXPOWER.search(text)
+        assert (a and a.group(1)) == (b and b.group(1)), repr(text)
+
+
+def test_the_iw_txpower_line_is_found_in_time_linear_in_the_output():
+    import time
+    for text in ('\n' * 200000, ' \n' * 100000, '\n' * 200000 + 'txpower 3.00 dBm', ' ' * 200000):
+        t0 = time.perf_counter()
+        record.IW_TXPOWER.search(text)
+        assert time.perf_counter() - t0 < 0.5, len(text)     # the pattern took 1 s at 20000 newlines, quadratic
+
+
 if __name__ == '__main__':
     unittest.main()
