@@ -191,6 +191,10 @@ def _result_why(m, op, params, env, files):
     if kind != HARVEST_KINDS.get(op):
         from ._capture.session import quoted
         return 'the radio host answered %s with a result of another op (harvest %s)' % (op, quoted(kind))
+    if op == 'monitor.exchange':
+        why = _end_why(m, params, result, files)
+        return None if why is None else ('the radio host answered monitor.exchange with an end no exchange gives (%s)'
+                                         % why)
     if op != 'monitor.capture':
         return None
     if not (files.begun and files.closed):
@@ -209,6 +213,10 @@ def _result_why(m, op, params, env, files):
     except session.BadTally as e:
         return 'the radio host answered monitor.capture with a report no capture gives (%s)' % e
     return None
+
+
+U64 = 1 << 64
+FREQ_MOST = (1 << 32) - 1     # a frequency of nl80211 is a u32 of MHz
 
 
 # A number the radio host answers is held to what a counter or a reading holds: an integer of 64 bits (signed or
@@ -240,12 +248,64 @@ def _most_ms(params):
     return int(close_grace(_own_ms(params['opts'].get('timeout_ms'))) * 1000)
 
 
+# The end of a harvested exchange, as monitor.exchange builds it on the radio host (op_monitor): how its send went
+# (res) and how its window ended. The relay formats and returns these fields, so each is held to what the op gives
+# before anything reads it: exact keys, flags that are true or false, counts that fit the call's own frames.
+END_KEYS = frozenset(('$harvest', 'res', 'total', 'freq', 'radar', 'down', 'stopped', 'window_ms', 'cut_ms'))
+END_RES_KEYS = frozenset(('sent', 'errors', 'first_errno', 'stopped_at_deadline'))
+MAX_ERRNO = 4095        # an errno is 1 to 4095 (the kernel's MAX_ERRNO)
+
+
+def _arg(m, op, params, name):
+    """The client's NAME argument of the call PARAMS as the op takes it: its own value, or the catalog's default."""
+    given = params['args'].get(name)
+    if given is not None:
+        return given
+    return next((p['schema'].get('default') for p in m.methods[op]['params'] if p['name'] == name), None)
+
+
+def _whole(v, lo, hi):
+    return type(v) is int and lo <= v <= hi
+
+
+def _end_why(m, params, end, files):
+    """Why END, a radio host's end of the exchange of the call PARAMS (FILES its CaptureFiles, the window open), is
+    not one monitor.exchange gives, or None."""
+    if set(end) != END_KEYS:
+        return 'its fields are not the %d an exchange gives' % len(END_KEYS)
+    res = end['res']
+    if not isinstance(res, dict) or set(res) != END_RES_KEYS:
+        return 'its res is not the %d fields a send gives' % len(END_RES_KEYS)
+    if any(type(v) is not bool for v in (end['radar'], end['down'], end['stopped'], res['stopped_at_deadline'])):
+        return 'radar, down, stopped or stopped_at_deadline is not true or false'
+    frames = files.dot11 if files.dot11 is not None else files.sent_pcap
+    count = _arg(m, 'monitor.exchange', params, 'count')
+    total = end['total']
+    if not (_whole(total, 0, U64 - 1) and (frames is None or type(count) is not int or total == count * len(frames))):
+        return 'its total is not the call\'s count times its frames'
+    sent, errors = res['sent'], res['errors']
+    if not (_whole(sent, 0, total) and _whole(errors, 0, total - sent)):
+        return 'its sent and errors are not counts of its total'
+    if not (type(files.window.sent) is int and sent == files.window.sent):
+        return 'its sent is not the count its window was opened with'
+    if not (res['first_errno'] is None or _whole(res['first_errno'], 1, MAX_ERRNO)):
+        return 'its first_errno is no errno'
+    if not _whole(end['freq'], 1, FREQ_MOST):
+        return 'its freq is no channel frequency'
+    if not (type(end['window_ms']) is int and end['window_ms'] == _arg(m, 'monitor.exchange', params, 'window_ms')):
+        return 'its window_ms is not the call\'s own'
+    if not (end['cut_ms'] is None if not end['stopped'] else _whole(end['cut_ms'], 0, _most_ms(params))):
+        return 'its cut_ms is not one its window gives'
+    return None
+
+
 def call_files(m, op, params):
     """The CaptureFiles of the file op OP's call PARAMS (as this host sends them): every step is bound to the
     client's own arguments, never to a step's. They are taken as the radio host binds them: the args and options
     after the line's JSON round trip, through ops.bind_call with this host's catalog M (the hello proved the radio
     host runs the same SDK version and driver API, so the catalog of the same release): an explicit null is the
-    param left out, a default filled in, a tuple a list. One call the radio host refuses before its op runs (an argument or option that does not pass) takes no step at all."""
+    param left out, a default filled in, a tuple a list. One call the radio host refuses before its op runs (an
+    argument or option that does not pass) takes no step at all."""
     from ._capture import session
     try:
         wire = _jsonline.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),

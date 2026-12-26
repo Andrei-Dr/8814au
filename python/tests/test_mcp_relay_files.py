@@ -1394,3 +1394,76 @@ def test_after_a_refusal_the_next_call_opens_a_new_session_and_captures_as_direc
     assert direct['ok'] is True and direct['result']['frames_written'] == 1, direct
     assert relayed == dict(direct, result=dict(direct['result'], path=str(mine))), relayed
     assert mine.read_bytes() == there.read_bytes()
+
+
+
+def honest_end(**change):
+    """The end monitor.exchange gives on the radio host for one frame sent once at 2412 MHz, its window not cut;
+    CHANGE sets a field ('res.x' one of res; DROP leaves it out)."""
+    end = {'$harvest': 'exchange', 'res': {'sent': 1, 'errors': 0, 'first_errno': None, 'stopped_at_deadline': False},
+           'total': 1, 'freq': 2412, 'radar': False, 'down': False, 'stopped': False, 'window_ms': 200, 'cut_ms': None}
+    for key, value in change.items():
+        where, key = (end['res'], key[4:]) if key.startswith('res_') else (end, key)
+        if value == 'DROP':
+            del where[key]
+        else:
+            where[key] = value
+    return end
+
+
+def exchanged(tmp_path, monkeypatch, end, args=None):
+    """monitor.exchange of one frame through a radio host that opens the client's own window and answers END."""
+    window = {'do': 'window', 'rule': {}, 'dot11': [b64(DATA_FRAME)], 'listen_epoch': 1, 't0_epoch': 1,
+              'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 64}
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(end))
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.exchange',
+                            dict({'ifname': 'wlan0', 'frames': [DATA_FRAME.hex()]}, **(args or {})), [window])
+    return env
+
+
+def test_an_honest_exchange_end_is_taken_as_direct_mode_words_it(tmp_path, monkeypatch):
+    env = exchanged(tmp_path, monkeypatch, honest_end())
+    assert env['ok'] is True and env['result']['sent'] == 1 and env['result']['window_ms'] == 200, env
+    env = exchanged(tmp_path, monkeypatch, honest_end(stopped=True, cut_ms=150, res_stopped_at_deadline=True))
+    assert env['ok'] is True and env['result']['stopped_at_deadline'] is True, env
+    assert any('cut to 150 ms' in w for w in env['warnings']), env['warnings']
+    env = exchanged(tmp_path, monkeypatch, honest_end(total=3, res_errors=2, res_first_errno=105),
+                    {'count': 3, 'window_ms': 50})
+    assert env['ok'] is False and env['error']['code'] == 'permission', env       # window_ms 200 is not the call's
+    env = exchanged(tmp_path, monkeypatch, honest_end(total=3, res_errors=2, res_first_errno=105, window_ms=50),
+                    {'count': 3, 'window_ms': 50})
+    assert env['ok'] is True and env['result']['errors'] == 2 and env['result']['first_errno'] == 105, env
+
+
+END_FAULTS = [
+    # a key left out
+    dict(res='DROP'), dict(cut_ms='DROP'), dict(window_ms='DROP'), dict(res_sent='DROP'), dict(res_first_errno='DROP'),
+    # a value of another type
+    dict(res=[]), dict(res='x'), dict(res_sent='x', res_stopped_at_deadline=True), dict(total='1'),
+    dict(window_ms='200'), dict(freq=2412.0), dict(radar=1), dict(stopped='no'), dict(down=None),
+    dict(res_stopped_at_deadline=0),
+    # a bool for an int
+    dict(res_sent=True), dict(res_errors=False), dict(total=True), dict(freq=True), dict(window_ms=True),
+    dict(res_first_errno=True), dict(stopped=True, cut_ms=True, res_stopped_at_deadline=True),
+    # a number no exchange gives
+    dict(total=(1 << 64) - 1), dict(res_sent=2), dict(res_sent=0), dict(res_errors=1), dict(total=2),
+    dict(res_first_errno=0), dict(res_first_errno=-1), dict(res_first_errno=4096), dict(freq=0), dict(freq=1 << 32),
+    dict(window_ms=201), dict(window_ms=0), dict(stopped=True, cut_ms=None, res_stopped_at_deadline=True),
+    dict(cut_ms=5), dict(stopped=True, cut_ms=-1, res_stopped_at_deadline=True),
+    dict(stopped=True, cut_ms=10 ** 9, res_stopped_at_deadline=True),
+    # a container nested where a value is
+    dict(freq=[2412]), dict(res_first_errno={}), dict(radar={}), dict(window_ms=[200]), dict(res={'res': {}}),
+    # a key no exchange gives
+    dict(bogus=1), dict(res_bogus=1), dict(answers=[]),
+]
+
+
+@pytest.mark.parametrize('change', END_FAULTS, ids=[','.join('%s=%.12r' % kv for kv in sorted(c.items()))
+                                                    for c in END_FAULTS])
+def test_an_exchange_end_no_exchange_gives_is_refused_as_permission(tmp_path, monkeypatch, change):
+    # before, a missing key or a value of another type escaped as KeyError or TypeError: the call answered
+    # unavailable ("an answer ... it cannot take"), and the rest went to the caller as the radio host sent them
+    env = exchanged(tmp_path, monkeypatch, honest_end(**change))
+    assert env['ok'] is False and env['error']['code'] == 'permission', env
+    assert 'an end no exchange gives' in env['error']['message'], env['error']['message']
+    assert len(env['error']['message']) < 300
